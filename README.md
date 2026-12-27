@@ -56,7 +56,7 @@ ambient authority crosses it. See `docs/rfcs/0002-runtime-simulator.md`.
   around execution. The probe checks both frames and their timestamps
   with a five-second tolerance. It imports no production codec.
 - `docs/` — `ARCHITECTURE.md` (as built), `LANGUAGE_PRESSURES.md`
-  (20 ledger entries, SVC-P-001…020), `rfcs/`, `NEXT.md`.
+  (22 ledger entries, SVC-P-001…022), `rfcs/`, `NEXT.md`.
 
 ## Prerequisites
 
@@ -121,8 +121,14 @@ To inspect the complete schedule, run this from the repository root.
 ```
 
 Run artifacts land in `target/svc-test/` (git-ignored): per-run
-result JSON, backend artifacts, grant files, ledgers and a compact
-`results.json` batch. The native checker reads the checked-in corpus
+compiler outputs under `reports/<zero-based plan index>/`, grant files,
+ledgers and a compact `results.json` batch. The launcher discards the
+duplicate stdout copy of each report. `applications/collect.json` reads
+the compiler's indented `result.json` from each slot. It locates the
+backend in the 4096 bytes after the combined standalone definition and
+compiler-study lengths and the cases in the final 4096 bytes. A missing
+file or marker fails collection. These bounds apply to the current
+compiler format and Service corpora. See SVC-P-022. The native checker reads the checked-in corpus
 for each run. It requires unique case IDs, complete coverage, the
 requested backend, returned status, and a met expectation. Every backend
 must return the same canonical JSON value as the corpus, even if a

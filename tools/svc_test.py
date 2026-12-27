@@ -44,7 +44,7 @@ TARGET = os.path.join(REPO, "target", "svc-test")
 class Ctx:
     def __init__(self, args):
         self.failures = []
-        self.runs = []
+        self.report_count = 0
         self.passes = 0
         self.selection = [args.suite, args.backend]
         self.mncs_bin = (
@@ -93,51 +93,46 @@ class Ctx:
             self.failures.append(name)
             print(f"  FAIL {name} {detail}")
 
-    def run_experiment(self, source, corpus, tag, grants=()):
+    def run_experiment(self, source, corpus, grants=()):
         if not self.check_binary_stable():
             return None, "MNCS binary rebuilt mid-run; aborting to avoid mixing compilers"
-        out_path = os.path.join(TARGET, tag + ".json")
-        out_dir = os.path.join(TARGET, tag + ".d")
+        out_dir = os.path.join(TARGET, "reports", str(self.report_count))
         os.makedirs(out_dir, exist_ok=True)
+        # Compilation diagnostics can exit without writing a result. Never
+        # let the reader reuse a prior report in this schedule slot.
+        for filename in ("result.json", "compiler-study.json", "definition.json"):
+            try:
+                os.unlink(os.path.join(out_dir, filename))
+            except FileNotFoundError:
+                pass
         cmd = [self.mncs_bin, "experiment", "run", source,
                "--backend", self.backend, "--corpus", corpus,
                "--output-dir", out_dir, *grants]
-        # The binary couples its exit code to the verdict (nonzero on
-        # FAIL), so stdout is parsed regardless of return code; only
-        # unparseable output is a harness-level failure.
-        proc = subprocess.run(cmd, capture_output=True, text=True,
-                              env=self.env, cwd=REPO, timeout=600)
-        if not proc.stdout.strip():
+        proc = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                              text=True, env=self.env, cwd=REPO, timeout=600, check=False)
+        if proc.returncode:
             return None, f"exit={proc.returncode} stderr={proc.stderr[:300]}"
-        try:
-            result = json.loads(proc.stdout)
-        except json.JSONDecodeError as exc:
-            return None, f"unparseable stdout: {exc} exit={proc.returncode}"
-        with open(out_path, "w") as fh:
-            json.dump(result, fh, indent=1)
-        # Keep compiler diagnostics in the full report. Forward only the
-        # observed backend and cases to the bounded native verifier.
-        self.runs.append({
-            "corpus": os.path.relpath(corpus, REPO).replace(os.sep, "/"),
-            "requested": self.backend,
-            "backend": result.get("backend"),
-            "cases": result.get("cases"),
-        })
-        return result, ""
+        self.report_count += 1
+        return True, ""
 
     def verify_runs(self):
         if not self.check_binary_stable():
             self.check("compiler unchanged before verification", False)
             return
-        batch = os.path.join(TARGET, "results.json")
-        with open(batch, "w") as fh:
-            json.dump({"schema_version": "mncs-service.results/1", "runs": self.runs}, fh)
+        collected = subprocess.run(
+            [self.mncs_bin, "run-app", "applications/collect.json",
+             "--grant-structured", "records", "--grant-fs", "reports=target/svc-test/reports",
+             "--step-budget", "128000000", "--", *self.selection, "target/svc-test/results.json"],
+            cwd=REPO, capture_output=True, text=True, timeout=600, check=False)
+        if collected.returncode:
+            self.check("native report collection", False, collected.stderr[-1000:])
+            return
         proc = subprocess.run(
             [self.mncs_bin, "run-app", "applications/results.json",
              "--grant-structured", "records", "--step-budget", "60000000",
              "--", "target/svc-test/results.json", *self.selection],
             cwd=REPO, capture_output=True, text=True, timeout=600, check=False)
-        self.check(f"native verification of {len(self.runs)} experiment reports",
+        self.check(f"native verification of {self.report_count} experiment reports",
                    proc.returncode == 0, proc.stderr[-1000:])
 
 
@@ -200,7 +195,7 @@ def run_schedule(ctx):
             raise ValueError(f"unsupported grant mode {mode}")
         result, err = ctx.run_experiment(
             os.path.join(REPO, task["source"]), os.path.join(REPO, task["corpus"]),
-            tag, grants=grants)
+            grants=grants)
         if result is None:
             ctx.check(tag, False, err)
             return

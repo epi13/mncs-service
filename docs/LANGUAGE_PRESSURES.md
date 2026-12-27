@@ -28,6 +28,7 @@ Current classifications are authoritative in `native-userland-audit.json`:
 | SVC-P-014 | partially resolved | bounded effects exist, but grant realization is still an external boundary |
 | SVC-P-015 | partially resolved | lifecycle decisions are native; timers, scheduling, and randomness remain external |
 | SVC-P-021 | resolved | clean current-build differential agrees across all former cases; historical pins were retired and the canary remains |
+| SVC-P-022 | worked around | native collector reads bounded windows of compiler output |
 
 No blanket profile declaration was raised to 0.18: the new protocol itself
 uses Profile 0.13 semantics, while 0.18 is the family compatibility ceiling.
@@ -42,8 +43,8 @@ Conventions:
   with `mncs-language:`.
 - **Compiler under test:** the exact `mncs-language` binary selected by each
   verification run; the 2026-09-20 reconciliation used clean current debug
-  and release builds. Source profiles used by this repository remain
-  `mncs 0.13` throughout.
+  and release builds. Service modules and probes use
+  `mncs 0.13`. The native test applications use `mncs 0.19`.
 - **Status values:** `open` (no workaround possible / blocks design),
   `worked-around` (development continues with a documented cost),
   `observation` (behavior worth pinning, not necessarily a defect).
@@ -73,6 +74,7 @@ Conventions:
 | SVC-P-019 | Corpus boundary is exact: signedness mismatches reject | tooling | P2 | observation |
 | SVC-P-020 | Step budgets are host-declared fuel with no in-language query | runtime | P2 | worked-around |
 | SVC-P-021 | WASM backend miscompiles match-built sequence records (historical regression) | optimizer/backend | P0 | resolved |
+| SVC-P-022 | Experiment stdout exceeds native process capture | runtime | P1 | worked-around |
 
 ---
 
@@ -597,3 +599,18 @@ future disagreement is a new backend defect, not an accepted pin.
   inherit. Nothing may gate on wasm observations until this closes;
   research is the only semantic authority in the meantime.
 - **Priority:** P0. **Status:** open.
+
+## SVC-P-022 — Bounded experiment result transport
+
+The research backend embeds the artifact in both stdout and the
+`--output-dir` result. A lifecycle run produced a 7,920,557-byte JSON
+report. A native process request with a 4096-byte stdout limit wrote
+the artifacts and reported unsuccessful completion. The synchronous
+capture contract holds at most 4 MiB. Service keeps the launcher for
+now and checks compiler completion before reading the on-disk reports.
+
+A compiler option to suppress the duplicate stdout artifact and emit a
+versioned, bounded backend and case summary would allow direct native
+launch and remove the collector's dependency on pretty-print layout.
+Keep exact case values, failure reasons, backend identity and full
+on-disk evidence available. A truncated result cannot establish success.

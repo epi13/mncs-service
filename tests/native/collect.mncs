@@ -1,0 +1,133 @@
+mncs 0.19;
+
+module tests.native.collect;
+
+use tests.native.plan as plans;
+use tests.native.results as results;
+use mncs.std.byte_writer.v1 as out;
+use mncs.std.application.v1 as app;
+
+record File { name: [byte; up_to 64], size: u64 }
+record Files { items: [File; up_to 1024] }
+record Document { pages: [[byte; up_to 4096]; 1024], count: u64 }
+record Labels { corpus: [byte; up_to 256], requested: [byte; up_to 128] }
+
+fn list_files() -> (result: Files)
+    capability reports
+    effect fs_list authorized_by reports
+{
+    let n: u64 = fs_list_count();
+    if n > 1024 { return Files { items: [] }; }
+    let buf: [byte; 1024] = [0; 1024];
+    let blank: File = File { name: [], size: 0 };
+    iterate i over buf[0..n] carrying files: [File; 1024] = [blank; 1024] {
+        let file: File = File { name: fs_entry_name_at(i), size: fs_entry_size_at(i) };
+        next files = replace(files, i, file);
+    }
+    return Files { items: files[0..n] };
+}
+
+fn locate(files: Files, index: u64, suffix: [byte; up_to 64]) -> (result: u64) {
+    let path: ByteWriter = out.append(out.put_u64(out.open(), index), suffix);
+    iterate i over files.items carrying absent: u64 = files.items.len {
+        if plans.equal(files.items[i].name, out.finish(path)) { return i; }
+        next absent = absent;
+    }
+    return absent;
+}
+
+fn read(index: u64, start: u64, length: u64) -> (result: [byte; up_to 4096])
+    capability reports
+    effect fs_read authorized_by reports
+{
+    let blocks: [byte; 64] = [0; 64];
+    if length > 4096 { return []; }
+    iterate i over blocks[0..(length + 63) / 64] carrying page: [byte; 4096] = [0; 4096] {
+        let at: u64 = 64 * i;
+        let n: u64 = select(length - at < 64, length - at, 64);
+        let chunk: [byte; up_to 64] = fs_read_bytes_at(index, start + at, n);
+        if chunk.len != n { return []; }
+        next page = copy_span(page, at, chunk, 0, n);
+    }
+    return page[0..length];
+}
+
+fn find(page: [byte; up_to 4096], marker: [byte; up_to 64]) -> (result: u64) {
+    iterate i over page carrying absent: u64 = page.len {
+        if page[i] == 10 && i + marker.len <= page.len {
+            if results.same(page[i..i + marker.len], marker) { return i; }
+        }
+        next absent = absent;
+    }
+    return absent;
+}
+
+fn put(doc: Document, page: [byte; up_to 4096]) -> (result: Document) {
+    return Document { pages: replace(doc.pages, doc.count, page), count: doc.count + 1 };
+}
+
+// The compiler emits indented JSON. The top-level backend follows the
+// embedded definition and study. Their standalone lengths give a lower
+// bound for its offset. Read only that window and the final cases block.
+// Exact indentation distinguishes these keys from nested or quoted text.
+fn collect(doc: Document, files: Files, index: u64, step: Step) -> (result: Document)
+    capability reports
+    capability records
+    effect fs_read authorized_by reports
+    effect structured_write authorized_by records
+{
+    let file: u64 = locate(files, index, [47, 114, 101, 115, 117, 108, 116, 46, 106, 115, 111, 110]);
+    let definition: u64 = locate(files, index, [47, 100, 101, 102, 105, 110, 105, 116, 105, 111, 110, 46, 106, 115, 111, 110]);
+    let study: u64 = locate(files, index, [47, 99, 111, 109, 112, 105, 108, 101, 114, 45, 115, 116, 117, 100, 121, 46, 106, 115, 111, 110]);
+    if file == files.items.len || definition == files.items.len || study == files.items.len { return doc; }
+    let size: u64 = files.items[file].size;
+    let start: u64 = files.items[definition].size + files.items[study].size;
+    if start >= size || size < 4096 { return doc; }
+    let window: [byte; up_to 4096] = read(file, start, select(size - start < 4096, size - start, 4096));
+    let tail: [byte; up_to 4096] = read(file, size - 4096, 4096);
+    let a: u64 = find(window, [10, 32, 32, 34, 98, 97, 99, 107, 101, 110, 100, 34, 58, 32, 123]);
+    let b: u64 = find(window, [10, 32, 32, 34, 98, 97, 99, 107, 101, 110, 100, 95, 99, 97, 112, 97, 98, 105, 108, 105, 116, 105, 101, 115, 34, 58, 32, 123]);
+    let c: u64 = find(tail, [10, 32, 32, 34, 99, 97, 115, 101, 115, 34, 58, 32, 91]);
+    if a >= b || b == window.len || c == tail.len { return doc; }
+    let labels: Labels = Labels { corpus: step.task.corpus, requested: step.backend };
+    let encoded: [[byte; up_to 4096]; up_to 1024] = structured_encode(labels);
+    if encoded.len != 1 { return doc; }
+    let first: [byte; up_to 4096] = encoded[0];
+    // structured_encode may terminate the document with a newline.
+    iterate i over first carrying end: u64 = first.len {
+        let c: byte = first[first.len - 1 - i];
+        next end = select(end == first.len - i && (c == 10 || c == 13 || c == 32 || c == 9), end -% 1, end);
+    }
+    if end < 2 { return doc; }
+    if first[end - 1] != 125 { return doc; }
+    let head: Document = put(put(doc, first[0..end - 1]), [44]);
+    return put(put(head, window[a..b]), tail[c..tail.len]);
+}
+
+fn main(context: ApplicationContext) -> (result: ApplicationExit)
+    capability records
+    capability reports
+    effect fs_list authorized_by reports
+    effect fs_read authorized_by reports
+    effect structured_read authorized_by records
+    effect structured_write authorized_by records
+{
+    if context.argv_count != 3 { return app.failure([101, 120, 112, 101, 99, 116, 101, 100, 32, 115, 117, 105, 116, 101, 44, 32, 98, 97, 99, 107, 101, 110, 100, 44, 32, 111, 117, 116, 112, 117, 116], 2); }
+    let plan: Plan = plans.schedule(context.argv[0], context.argv[1]);
+    if plan.steps.len == 0 { return app.failure([101, 109, 112, 116, 121, 32, 112, 108, 97, 110], 2); }
+    let files: Files = list_files();
+    let empty: [byte; up_to 4096] = [];
+    let blank: Document = Document { pages: [empty; 1024], count: 0 };
+    let opened: Document = put(blank, [123, 34, 115, 99, 104, 101, 109, 97, 95, 118, 101, 114, 115, 105, 111, 110, 34, 58, 34, 109, 110, 99, 115, 45, 115, 101, 114, 118, 105, 99, 101, 46, 114, 101, 115, 117, 108, 116, 115, 47, 49, 34, 44, 34, 114, 117, 110, 115, 34, 58, 91]);
+    iterate i over plan.steps carrying doc: Document = opened {
+        let part: Document = collect(doc, files, i, plan.steps[i]);
+        if part.count == doc.count { return app.failure(plan.steps[i].task.corpus, 1); }
+        let ending: [byte; 2] = [93,125];
+        let comma: [byte; 2] = [44,32];
+        next doc = put(part, select(i + 1 == plan.steps.len, ending, comma));
+    }
+    if structured_publish(context.argv[2], [109, 110, 99, 115, 45, 115, 101, 114, 118, 105, 99, 101, 46, 114, 101, 115, 117, 108, 116, 115, 47, 49], doc.pages[0..doc.count], []) == 0 {
+        return app.failure([99, 97, 110, 110, 111, 116, 32, 112, 117, 98, 108, 105, 115, 104, 32, 114, 101, 115, 117, 108, 116, 115], 1);
+    }
+    return app.success([]);
+}
