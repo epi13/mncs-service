@@ -1,0 +1,316 @@
+mncs 0.19;
+
+module tests.native.inventory;
+
+use mncs.std.application.v1 as app;
+use mncs.std.byte_writer.v1 as out;
+use tests.native.results as results;
+
+record Symbol { module_name: [byte; up_to 128], function_name: [byte; up_to 128] }
+record Request { target: Symbol, step_budget: u64 }
+record Case { id: [byte; up_to 128], request: Request }
+record Fixture { cases: [Case; up_to 64] }
+record Unit {
+    name: [byte; up_to 128], declared: bool, ok: bool,
+    functions: [[byte; up_to 128]; up_to 128], imports: [[byte; up_to 128]; up_to 128]
+}
+record Index { units: [Unit; up_to 64], ok: bool }
+record Scan { unit: Unit, line: ByteWriter }
+
+fn space(c: byte) -> (result: bool) {
+    return c == 32 || c == 9 || c == 13;
+}
+
+fn word(c: byte) -> (result: bool) {
+    return c == 95 || (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
+}
+
+fn skip(line: [byte; up_to 1024], start: u64) -> (result: u64) {
+    iterate i over line[start..line.len] carrying pos: u64 = start {
+        if !space(line[pos]) { return pos; }
+        next pos = pos + 1;
+    }
+    return pos;
+}
+
+fn token_end(line: [byte; up_to 1024], start: u64, dotted: bool) -> (result: u64) {
+    iterate i over line[start..line.len] carrying pos: u64 = start {
+        if !word(line[pos]) && !(dotted && line[pos] == 46) { return pos; }
+        next pos = pos + 1;
+    }
+    return pos;
+}
+
+fn push(names: [[byte; up_to 128]; up_to 128], name: [byte; up_to 128]) -> (result: [[byte; up_to 128]; up_to 128]) {
+    let empty: [byte; up_to 128] = [];
+    iterate i over names carrying items: [[byte; up_to 128]; 128] = [empty; 128] {
+        next items = replace(items, i, names[i]);
+    }
+    let added: [[byte; up_to 128]; 128] = replace(items, names.len, name);
+    return added[0..names.len + 1];
+}
+
+// Scan declaration heads only. Function bodies and comments are opaque.
+fn inspect(unit: Unit, raw: ByteWriter) -> (result: Unit) {
+    let bad: Unit = Unit { ..unit, ok: false };
+    if !raw.ok { return bad; }
+    let line: [byte; up_to 1024] = out.finish(raw);
+    let start: u64 = skip(line, 0);
+    let end: u64 = token_end(line, start, false);
+    if start == end || end == line.len { return unit; }
+    if !space(line[end]) { return unit; }
+    let key: [byte; up_to 1024] = line[start..end];
+    let decl: bool = results.same(key, [109, 111, 100, 117, 108, 101]);
+    let dependency: bool = results.same(key, [117, 115, 101]);
+    let method: bool = results.same(key, [102, 110]);
+    if !decl && !dependency && !method && !results.same(key, [108, 101, 116]) { return unit; }
+    let a: u64 = skip(line, end);
+    let b: u64 = token_end(line, a, decl || dependency);
+    if a == b || b - a > 128 { return bad; }
+    let buf: [byte; 128] = [0; 128];
+    let copy: [byte; 128] = copy_span(buf, 0, line, a, b - a);
+    let name: [byte; up_to 128] = copy[0..b - a];
+    let tail: u64 = skip(line, b);
+    if decl {
+        if unit.declared || tail == line.len || !results.same(unit.name, name) { return bad; }
+        return Unit { ..unit, declared: line[tail] == 59 };
+    }
+    if dependency {
+        if unit.imports.len == 128 { return bad; }
+        return Unit { ..unit, imports: push(unit.imports, name) };
+    }
+    if results.same(name, [102, 97, 105, 108]) || results.same(name, [110, 101, 120, 116]) || results.same(name, [111, 118, 101, 114]) { return bad; }
+    if method && tail < line.len {
+        if line[tail] == 40 {
+            if unit.functions.len == 128 { return bad; }
+            return Unit { ..unit, functions: push(unit.functions, name) };
+        }
+    }
+    return unit;
+}
+
+fn advance(state: Scan, c: byte) -> (result: Scan) {
+    if c == 10 { return Scan { unit: inspect(state.unit, state.line), line: out.open() }; }
+    return Scan { ..state, line: out.put(state.line, c) };
+}
+
+fn feed(scan: Scan, chunk: [byte; up_to 64]) -> (result: Scan) {
+    iterate i over chunk carrying state: Scan = scan {
+        next state = advance(state, chunk[i]);
+    }
+    return state;
+}
+
+fn initial(prefix: [byte; up_to 16], file: [byte; up_to 64]) -> (result: Scan) {
+    let full: ByteWriter = out.append(out.append(out.open(), prefix), file[0..file.len - 5]);
+    let buf: [byte; 128] = [0; 128];
+    let copy: [byte; 128] = copy_span(buf, 0, full.bytes, 0, full.len);
+    let unit: Unit = Unit { name: copy[0..full.len], ok: true, declared: false, imports: [], functions: [] };
+    return Scan { unit: unit, line: out.open() };
+}
+
+fn add(index: Index, scan: Scan) -> (result: Index) {
+    let unit: Unit = inspect(scan.unit, scan.line);
+    if !unit.ok || !unit.declared || index.units.len == 64 { return Index { ..index, ok: false }; }
+    iterate i over index.units carrying rows: [Unit; 64] = [unit; 64] {
+        next rows = replace(rows, i, index.units[i]);
+    }
+    return Index { ..index, units: rows[0..index.units.len + 1] };
+}
+
+
+fn read_library(index: Index, i: u64) -> (result: Index)
+    capability library
+    effect fs_list authorized_by library
+    effect fs_read authorized_by library
+{
+    let name: [byte; up_to 64] = fs_entry_name_at(i);
+    if name.len > 5 && results.same(name[select(name.len > 5, name.len -% 5, 0)..name.len], [46, 109, 110, 99, 115]) {
+        let size: u64 = fs_entry_size_at(i);
+        if size == 0 || size > 32768 { return Index { ..index, ok: false }; }
+        let blocks: [byte; 512] = [0; 512];
+        iterate j over blocks[0..(size + 63) / 64] carrying scan: Scan = initial([115, 118, 99, 46], name) {
+            let left: u64 = size - 64 * j;
+            let n: u64 = select(left < 64, left, 64);
+            let chunk: [byte; up_to 64] = fs_read_bytes_at(i, 64 * j, n);
+            if chunk.len != n { return Index { ..index, ok: false }; }
+            next scan = feed(scan, chunk);
+        }
+        return add(index, scan);
+    }
+    return index;
+}
+
+fn load_library(seed: Index) -> (result: Index)
+    capability library
+    effect fs_list authorized_by library
+    effect fs_read authorized_by library
+{
+    let count: u64 = fs_list_count();
+    let bad: Index = Index { ..seed, ok: false };
+    if count > 256 { return bad; }
+    let buf: [byte; 256] = [0; 256];
+    iterate i over buf[0..count] carrying index: Index = seed {
+        next index = read_library(index, i);
+    }
+    return index;
+}
+
+fn read_examples(index: Index, i: u64) -> (result: Index)
+    capability examples
+    effect fs_list authorized_by examples
+    effect fs_read authorized_by examples
+{
+    let name: [byte; up_to 64] = fs_entry_name_at(i);
+    if name.len > 5 && results.same(name[select(name.len > 5, name.len -% 5, 0)..name.len], [46, 109, 110, 99, 115]) {
+        let size: u64 = fs_entry_size_at(i);
+        if size == 0 || size > 32768 { return Index { ..index, ok: false }; }
+        let blocks: [byte; 512] = [0; 512];
+        iterate j over blocks[0..(size + 63) / 64] carrying scan: Scan = initial([101, 120, 97, 109, 112, 108, 101, 115, 46], name) {
+            let left: u64 = size - 64 * j;
+            let n: u64 = select(left < 64, left, 64);
+            let chunk: [byte; up_to 64] = fs_read_bytes_at(i, 64 * j, n);
+            if chunk.len != n { return Index { ..index, ok: false }; }
+            next scan = feed(scan, chunk);
+        }
+        return add(index, scan);
+    }
+    return index;
+}
+
+fn load_examples(seed: Index) -> (result: Index)
+    capability examples
+    effect fs_list authorized_by examples
+    effect fs_read authorized_by examples
+{
+    let count: u64 = fs_list_count();
+    let bad: Index = Index { ..seed, ok: false };
+    if count > 256 { return bad; }
+    let buf: [byte; 256] = [0; 256];
+    iterate i over buf[0..count] carrying index: Index = seed {
+        next index = read_examples(index, i);
+    }
+    return index;
+}
+
+fn read_probes(index: Index, i: u64) -> (result: Index)
+    capability probes
+    effect fs_list authorized_by probes
+    effect fs_read authorized_by probes
+{
+    let name: [byte; up_to 64] = fs_entry_name_at(i);
+    if name.len > 5 && results.same(name[select(name.len > 5, name.len -% 5, 0)..name.len], [46, 109, 110, 99, 115]) {
+        let size: u64 = fs_entry_size_at(i);
+        if size == 0 || size > 32768 { return Index { ..index, ok: false }; }
+        let blocks: [byte; 512] = [0; 512];
+        iterate j over blocks[0..(size + 63) / 64] carrying scan: Scan = initial([112, 114, 111, 98, 101, 46], name) {
+            let left: u64 = size - 64 * j;
+            let n: u64 = select(left < 64, left, 64);
+            let chunk: [byte; up_to 64] = fs_read_bytes_at(i, 64 * j, n);
+            if chunk.len != n { return Index { ..index, ok: false }; }
+            next scan = feed(scan, chunk);
+        }
+        return add(index, scan);
+    }
+    return index;
+}
+
+fn load_probes(seed: Index) -> (result: Index)
+    capability probes
+    effect fs_list authorized_by probes
+    effect fs_read authorized_by probes
+{
+    let count: u64 = fs_list_count();
+    let bad: Index = Index { ..seed, ok: false };
+    if count > 256 { return bad; }
+    let buf: [byte; 256] = [0; 256];
+    iterate i over buf[0..count] carrying index: Index = seed {
+        next index = read_probes(index, i);
+    }
+    return index;
+}
+
+fn resolves(index: Index, name: [byte; up_to 128], method: [byte; up_to 128]) -> (result: bool) {
+    iterate i over index.units carrying found: bool = false {
+        let unit: Unit = index.units[i];
+        if results.same(name, unit.name) {
+            if method.len == 0 { return true; }
+            iterate j over unit.functions carrying hit: bool = false {
+                next hit = hit || results.same(method, unit.functions[j]);
+            }
+            return hit;
+        }
+        next found = false;
+    }
+    return found;
+}
+
+fn valid(index: Index, fixture: Fixture) -> (result: bool) {
+    if fixture.cases.len == 0 { return false; }
+    iterate i over fixture.cases carrying ok: bool = true {
+        let row: Case = fixture.cases[i];
+        let target: Symbol = row.request.target;
+        if row.id.len == 0 || row.request.step_budget == 0 || row.request.step_budget > 1000000 { return false; }
+        if target.function_name.len == 0 || !resolves(index, target.module_name, target.function_name) { return false; }
+        iterate j over fixture.cases carrying unique: bool = true {
+            next unique = unique && (i == j || !results.same(row.id, fixture.cases[j].id));
+        }
+        next ok = ok && unique;
+    }
+    return ok;
+}
+
+fn check(index: Index) -> (result: ApplicationExit)
+    capability corpora
+    capability records
+    effect fs_list authorized_by corpora
+    effect structured_read authorized_by records
+{
+    let n: u64 = fs_list_count();
+    if n > 256 { return app.failure([116, 111, 111, 32, 109, 97, 110, 121, 32, 102, 105, 108, 101, 115], 1); }
+    let buf: [byte; 256] = [0; 256];
+    iterate i over buf[0..n] carrying count: u64 = 0 {
+        let name: [byte; up_to 64] = fs_entry_name_at(i);
+        let json: bool = name.len > 5 && results.same(name[select(name.len > 5, name.len -% 5, 0)..name.len], [46, 106, 115, 111, 110]);
+        if json {
+            let path: ByteWriter = out.append(out.append(out.open(), [116, 101, 115, 116, 115, 47, 99, 111, 114, 112, 111, 114, 97, 47]), name);
+            let fixture: Fixture = structured_project(out.finish(path), [48, 46, 49], [123, 34, 99, 97, 115, 101, 115, 46, 42, 46, 114, 101, 113, 117, 101, 115, 116, 46, 116, 97, 114, 103, 101, 116, 46, 109, 111, 100, 117, 108, 101, 95, 110, 97, 109, 101, 34, 58, 34, 109, 111, 100, 117, 108, 101, 34, 44, 34, 99, 97, 115, 101, 115, 46, 42, 46, 114, 101, 113, 117, 101, 115, 116, 46, 116, 97, 114, 103, 101, 116, 46, 102, 117, 110, 99, 116, 105, 111, 110, 95, 110, 97, 109, 101, 34, 58, 34, 102, 117, 110, 99, 116, 105, 111, 110, 34, 125]);
+            if !valid(index, fixture) { return app.failure(out.finish(path), 1); }
+        }
+        next count = count + select(json, 1, 0);
+    }
+    if count == 0 { return app.failure([101, 109, 112, 116, 121, 32, 99, 111, 114, 112, 117, 115, 32, 100, 105, 114, 101, 99, 116, 111, 114, 121], 1); }
+    return app.success([83, 101, 114, 118, 105, 99, 101, 32, 105, 110, 118, 101, 110, 116, 111, 114, 121, 32, 118, 101, 114, 105, 102, 105, 101, 100]);
+}
+
+fn main(context: ApplicationContext) -> (result: ApplicationExit)
+    capability records
+    capability library
+    capability examples
+    capability probes
+    capability corpora
+    effect structured_read authorized_by records
+    effect fs_list authorized_by library
+    effect fs_read authorized_by library
+    effect fs_list authorized_by examples
+    effect fs_read authorized_by examples
+    effect fs_list authorized_by probes
+    effect fs_read authorized_by probes
+    effect fs_list authorized_by corpora
+{
+    let lib: Index = load_library(Index { units: [], ok: true });
+    if !lib.ok || lib.units.len < 12 { return app.failure([105, 110, 118, 97, 108, 105, 100, 32, 83, 101, 114, 118, 105, 99, 101, 32, 108, 105, 98, 114, 97, 114, 121], 1); }
+    let index: Index = load_probes(load_examples(lib));
+    if !index.ok { return app.failure([105, 110, 118, 97, 108, 105, 100, 32, 101, 120, 97, 109, 112, 108, 101, 32, 111, 114, 32, 112, 114, 111, 98, 101], 1); }
+    iterate i over index.units carrying done: u64 = 0 {
+        let unit: Unit = index.units[i];
+        iterate j over unit.imports carrying visited: u64 = 0 {
+            let name: [byte; up_to 128] = unit.imports[j];
+            let external: bool = name.len >= 5 && results.same(name[0..select(name.len >= 5, 5, 0)], [109, 110, 99, 115, 46]);
+            if !external && !resolves(index, name, []) { return app.failure(name, 1); }
+            next visited = visited + 1;
+        }
+        next done = done + 1;
+    }
+    return check(index);
+}

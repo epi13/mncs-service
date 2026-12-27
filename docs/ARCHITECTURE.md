@@ -60,12 +60,11 @@ operator grants.
    receipts), `svc.shutdown` (the 7-step graceful story as a `Drain`
    state machine: signal, close admission, notify, drain, deadline,
    release, receipt).
-7. **Testing** — `tools/svc_test.py` (static/use/corpus cross-checks,
-   per-module corpora on both backends with cross-backend agreement,
-   grant-driven integration with an independent MNCS ledger probe,
-   backend-differential canary — research and portable-WASM agreement are
-   asserted for the current build; the historical SVC-P-021 pin set is no
-   longer part of ordinary execution.
+7. **Testing** — `applications/inventory.json` checks sources and corpora.
+   `tools/svc_test.py` runs the unit corpora and backend canary on
+   research and portable WASM. The native ledger probe checks granted
+   integration runs. `applications/results.json` verifies all reports
+   against corpus expectations. The historical SVC-P-021 pins are retired.
 
 ## Key invariants (checked, not just documented)
 

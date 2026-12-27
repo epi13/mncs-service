@@ -1,0 +1,20 @@
+{
+  "schema_version": "mncs.native-application/1",
+  "application_identity": "mncs-service.inventory",
+  "source": "../tests/native/inventory.mncs",
+  "module": "tests.native.inventory",
+  "entry_function": "main",
+  "profile": "0.19",
+  "libraries": [
+    "..",
+    "../../mncs-stdlib/library"
+  ],
+  "environment_keys": [],
+  "required_capabilities": [
+    "records",
+    "library",
+    "examples",
+    "probes",
+    "corpora"
+  ]
+}

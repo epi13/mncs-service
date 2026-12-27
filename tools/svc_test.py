@@ -10,7 +10,7 @@ The harness drives the MNCS compiler binary (read-only; the binary is
 never built here) over the checked-in corpora in tests/corpora/:
 
 - static: module/use/corpus cross-references, JSON validity, reserved
-  identifier traps. Needs no compiler binary.
+  identifier traps through the native inventory application.
 - unit: one corpus per src/svc module on each selected backend. Every
   case must execute (status ``returned``) and every toolchain-checked
   ``expected`` value must be met (``expectation_met``). The top-level
@@ -30,7 +30,6 @@ target/svc-test/ (git-ignored).
 import argparse
 import json
 import os
-import re
 import subprocess
 import sys
 import time
@@ -102,13 +101,6 @@ class Ctx:
             self.failures.append(name)
             print(f"  FAIL {name} {detail}")
 
-    def need_binary(self):
-        if os.path.isfile(self.mncs_bin) and os.access(self.mncs_bin, os.X_OK):
-            return True
-        print(f"SKIP dynamic suites: no executable MNCS binary at {self.mncs_bin}")
-        print("     set --mncs-bin or MNCS_BIN to a built mncs-language binary")
-        return False
-
     def run_experiment(self, source, corpus, tag, grants=()):
         if not self.check_binary_stable():
             return None, "MNCS binary rebuilt mid-run; aborting to avoid mixing compilers"
@@ -160,85 +152,16 @@ class Ctx:
 # ---------------------------------------------------------------------------
 # Static suite.
 
-RESERVED_BINDINGS = ("fail", "next", "over")
-
-
 def static_suite(ctx):
     print("== static ==")
-    modules = sorted(f for f in os.listdir(os.path.join(SRC, "svc"))
-                     if f.endswith(".mncs"))
-    ctx.check("svc modules present", len(modules) >= 12, f"found {len(modules)}")
-    sources = {}
-    for mod in modules:
-        path = os.path.join(SRC, "svc", mod)
-        text = open(path).read()
-        stem = mod[:-len(".mncs")]
-        sources[f"svc.{stem}"] = (path, text)
-        m = re.search(r"^module\s+([\w.]+)\s*;", text, re.M)
-        ctx.check(f"module decl {mod}", m and m.group(1) == f"svc.{stem}")
-    for ex in sorted(os.listdir(os.path.join(REPO, "examples"))):
-        if not ex.endswith(".mncs"):
-            continue
-        text = open(os.path.join(REPO, "examples", ex)).read()
-        m = re.search(r"^module\s+([\w.]+)\s*;", text, re.M)
-        ctx.check(f"example decl {ex}", m and m.group(1) == f"examples.{ex[:-5]}")
-        sources[m.group(1)] = (os.path.join(REPO, "examples", ex), text)
-    probedir = os.path.join(REPO, "tests", "probes")
-    if os.path.isdir(probedir):
-        for pr in sorted(os.listdir(probedir)):
-            if not pr.endswith(".mncs"):
-                continue
-            text = open(os.path.join(probedir, pr)).read()
-            m = re.search(r"^module\s+([\w.]+)\s*;", text, re.M)
-            ctx.check(f"probe decl {pr}", m and m.group(1) == f"probe.{pr[:-5]}")
-            if m:
-                sources[m.group(1)] = (os.path.join(probedir, pr), text)
-    # use-resolution
-    for name, (path, text) in sources.items():
-        for used in re.findall(r"^use\s+([\w.]+)", text, re.M):
-            if used.startswith("mncs."):
-                continue
-            dotted = used.replace(".", "/") + ".mncs"
-            ok = (os.path.isfile(os.path.join(SRC, dotted))
-                  or os.path.isfile(os.path.join(REPO, dotted)))
-            ctx.check(f"use {used} in {name}", ok, f"unresolved from {path}")
-    # reserved identifier traps
-    for name, (path, text) in sources.items():
-        for word in RESERVED_BINDINGS:
-            hit = re.search(rf"^\s*(?:fn|let)\s+{word}\b", text, re.M)
-            ctx.check(f"no reserved binding `{word}` in {name}", not hit)
-    # corpora cross-references
-    for corp in sorted(os.listdir(CORPORA)):
-        if not corp.endswith(".json"):
-            continue
-        path = os.path.join(CORPORA, corp)
-        try:
-            doc = json.load(open(path))
-        except (json.JSONDecodeError, ValueError) as exc:
-            ctx.check(f"corpus parses {corp}", False, str(exc)[:120])
-            continue
-        ctx.check(f"corpus parses {corp}", True)
-        ids = [c.get("id") for c in doc.get("cases", [])]
-        ctx.check(f"corpus case ids unique {corp}", len(ids) == len(set(ids)))
-        for c in doc.get("cases", []):
-            tgt = c["request"]["target"]
-            dotted = tgt["module"].replace(".", "/") + ".mncs"
-            if tgt["module"].startswith("svc."):
-                mod_path = os.path.join(SRC, dotted)
-            elif tgt["module"].startswith("probe."):
-                tail = tgt["module"].split(".")[-1] + ".mncs"
-                mod_path = os.path.join(REPO, "tests", "probes", tail)
-            else:
-                mod_path = os.path.join(REPO, dotted)
-            exists = os.path.isfile(mod_path)
-            ctx.check(f"corpus {corp}:{c['id']} module", exists, dotted)
-            if exists:
-                body = open(mod_path).read()
-                fn = tgt["function"]
-                ctx.check(f"corpus {corp}:{c['id']} function",
-                          re.search(rf"^fn\s+{re.escape(fn)}\s*\(", body, re.M) is not None)
-            ctx.check(f"corpus {corp}:{c['id']} budget",
-                      1 <= c["request"].get("step_budget", 0) <= 1_000_000)
+    proc = subprocess.run(
+        [ctx.mncs_bin, "run-app", "applications/inventory.json",
+         "--grant-structured", "records", "--grant-fs", "library=src/svc",
+         "--grant-fs", "examples=examples", "--grant-fs", "probes=tests/probes",
+         "--grant-fs", "corpora=tests/corpora", "--step-budget", "120000000"],
+        cwd=REPO, capture_output=True, text=True, timeout=600, check=False)
+    ctx.check("native source and corpus inventory", proc.returncode == 0,
+              proc.stderr[-1000:])
 
 
 # ---------------------------------------------------------------------------
@@ -250,8 +173,6 @@ UNIT = ["lifecycle", "errors", "retry", "time", "queue", "worker",
 
 def unit_suite(ctx):
     print("== unit ==")
-    if not ctx.need_binary():
-        return
     # (source-file, corpus-stem) pairs: library modules plus the
     # backend-differential probe (tests/probes/).
     targets = [(os.path.join(SRC, "svc", mod + ".mncs"), mod) for mod in UNIT]
@@ -293,8 +214,6 @@ def check_ledger(ctx, name, path):
 
 def integration_suite(ctx):
     print("== integration ==")
-    if not ctx.need_binary():
-        return
     # Pure examples behave like unit corpora (plus cross-backend check).
     for ex in PURE_EXAMPLES:
         corpus = example_corpus(ex)
@@ -367,13 +286,17 @@ def main():
         print(f"mncs binary: {ctx.mncs_bin} sha256:{digest} mtime:{int(mtime)}")
     except OSError as exc:
         print(f"mncs binary identity unavailable: {exc}")
+        return 1
+    if not os.access(ctx.mncs_bin, os.X_OK):
+        print(f"not executable: {ctx.mncs_bin}")
+        return 1
     if args.suite in ("static", "all"):
         static_suite(ctx)
     if args.suite in ("unit", "all"):
         unit_suite(ctx)
     if args.suite in ("integration", "all"):
         integration_suite(ctx)
-    if args.suite != "static" and ctx.bin_stat is not None:
+    if args.suite != "static":
         ctx.verify_runs()
     print(f"-- {ctx.passes} passed, {len(ctx.failures)} failed --")
     if ctx.failures:

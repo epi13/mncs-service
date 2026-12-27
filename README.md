@@ -61,7 +61,7 @@ ambient authority crosses it. See `docs/rfcs/0002-runtime-simulator.md`.
 ## Prerequisites
 
 - A built `mncs-language` binary (read-only use; this repo never
-  builds or modifies it). Dynamic verification uses a profile 0.19
+  builds or modifies it). All suites use a profile 0.19
   `run-app` compiler and the sibling `mncs-stdlib/library`. Default lookup:
   `../mncs-language/target/debug/mncs`.
 - Python 3.8+ (stdlib only) for the harness.
@@ -73,6 +73,12 @@ ambient authority crosses it. See `docs/rfcs/0002-runtime-simulator.md`.
 ```bash
 # everything (static + unit on both backends + integration)
 python3 tools/svc_test.py
+
+# Native static checks from the repository root
+../mncs-language/target/release/mncs run-app applications/inventory.json \
+  --grant-structured records --grant-fs library=src/svc \
+  --grant-fs examples=examples --grant-fs probes=tests/probes \
+  --grant-fs corpora=tests/corpora --step-budget 120000000
 
 # subsets
 python3 tools/svc_test.py --suite static
@@ -95,6 +101,13 @@ MNCS_LIBRARY_PATH=src:../mncs-language/library \
 MNCS_LIBRARY_PATH=src:../mncs-language/library \
   ../mncs-language/target/debug/mncs abi src/svc/contract.mncs
 ```
+
+The inventory application checks module names, local imports, reserved
+bindings, corpus targets, unique case IDs and step budgets. It scans
+single-line declaration heads in up to 64 source files (32 KiB each,
+1024 bytes per line, 128 functions and imports each). Each directory
+can have 256 entries and each corpus can have 64 cases. Use the grants
+above so the discovered corpus names resolve under `tests/corpora/`.
 
 Run artifacts land in `target/svc-test/` (git-ignored): per-run
 result JSON, backend artifacts, grant files, ledgers and a compact
