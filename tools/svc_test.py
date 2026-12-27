@@ -51,6 +51,7 @@ BACKENDS = {
 class Ctx:
     def __init__(self, args):
         self.failures = []
+        self.runs = []
         self.passes = 0
         backend_sel = args.backend
         names = ["research", "wasm"] if backend_sel == "both" else [backend_sel]
@@ -130,7 +131,30 @@ class Ctx:
             return None, f"unparseable stdout: {exc} exit={proc.returncode}"
         with open(out_path, "w") as fh:
             json.dump(result, fh, indent=1)
+        # Keep compiler diagnostics in the full report. Forward only the
+        # observed backend and cases to the bounded native verifier.
+        self.runs.append({
+            "corpus": os.path.relpath(corpus, REPO).replace(os.sep, "/"),
+            "requested": self.backend,
+            "backend": result.get("backend"),
+            "cases": result.get("cases"),
+        })
         return result, ""
+
+    def verify_runs(self):
+        if not self.check_binary_stable():
+            self.check("compiler unchanged before verification", False)
+            return
+        batch = os.path.join(TARGET, "results.json")
+        with open(batch, "w") as fh:
+            json.dump({"schema_version": "mncs-service.results/1", "runs": self.runs}, fh)
+        proc = subprocess.run(
+            [self.mncs_bin, "run-app", "applications/results.json",
+             "--grant-structured", "records", "--step-budget", "60000000",
+             "--", "target/svc-test/results.json"],
+            cwd=REPO, capture_output=True, text=True, timeout=600, check=False)
+        self.check(f"native verification of {len(self.runs)} experiment reports",
+                   proc.returncode == 0, proc.stderr[-1000:])
 
 
 # ---------------------------------------------------------------------------
@@ -224,27 +248,10 @@ UNIT = ["lifecycle", "errors", "retry", "time", "queue", "worker",
         "framing", "config", "observe", "contract", "shutdown", "service",
         "store_index_protocol"]
 
-def assert_cases(ctx, result, corpus_name, backend_name):
-    cases = result.get("cases", [])
-    if corpus_name.startswith(("ex_", "ledger_")):
-        ctx.check(f"{corpus_name}@{backend_name} single checked example",
-                  len(cases) == 1 and "expected" in cases[0])
-    for c in cases:
-        label = f"{corpus_name}:{c.get('case_id')}@{backend_name}"
-        ctx.check(f"{label} returned", c.get("status") == "returned",
-                  f"status={c.get('status')} reason={json.dumps(c.get('failure_reason'))[:160]}")
-        if "expected" in c:
-            ctx.check(f"{label} expectation met",
-                      c.get("expectation_met") is True,
-                      f"returned={json.dumps(c.get('returned'))[:160]}")
-    return {c.get("case_id"): c.get("returned") for c in cases}
-
-
 def unit_suite(ctx):
     print("== unit ==")
     if not ctx.need_binary():
         return
-    by_backend = {}
     # (source-file, corpus-stem) pairs: library modules plus the
     # backend-differential probe (tests/probes/).
     targets = [(os.path.join(SRC, "svc", mod + ".mncs"), mod) for mod in UNIT]
@@ -259,15 +266,6 @@ def unit_suite(ctx):
             result, err = ctx.run_experiment(source, corpus, f"unit-{stem}-{name}")
             if result is None:
                 ctx.check(f"unit {stem}@{name} runs", False, err)
-                continue
-            by_backend.setdefault(stem, {})[name] = assert_cases(ctx, result, stem, name)
-    if len(ctx.backends) == 2:
-        print("-- cross-backend agreement --")
-        for mod, per in by_backend.items():
-            names = list(per)
-            if len(names) == 2:
-                same = json.dumps(per[names[0]], sort_keys=True) == json.dumps(per[names[1]], sort_keys=True)
-                ctx.check(f"unit {mod} research==wasm", same)
 
 
 # ---------------------------------------------------------------------------
@@ -291,8 +289,6 @@ def check_ledger(ctx, name, path):
         grants=["--grant-read", f"sample={path}"])
     if result is None:
         ctx.check(f"{stem} runs", False, err)
-    else:
-        assert_cases(ctx, result, stem, "research")
 
 
 def integration_suite(ctx):
@@ -300,7 +296,6 @@ def integration_suite(ctx):
     if not ctx.need_binary():
         return
     # Pure examples behave like unit corpora (plus cross-backend check).
-    pure_returns = {}
     for ex in PURE_EXAMPLES:
         corpus = example_corpus(ex)
         source = os.path.join(REPO, "examples", ex + ".mncs")
@@ -309,14 +304,6 @@ def integration_suite(ctx):
             result, err = ctx.run_experiment(source, corpus, f"ex-{ex}-{name}")
             if result is None:
                 ctx.check(f"example {ex}@{name} runs", False, err)
-                continue
-            pure_returns.setdefault(ex, {})[name] = assert_cases(ctx, result, f"ex_{ex}", name)
-    if len(ctx.backends) == 2:
-        for ex, per in pure_returns.items():
-            if len(per) == 2:
-                names = list(per)
-                same = json.dumps(per[names[0]], sort_keys=True) == json.dumps(per[names[1]], sort_keys=True)
-                ctx.check(f"example {ex} research==wasm", same)
     # Fixed request vectors keep the test independent of the service encoder.
     ctx.backend = BACKENDS["research"]
     echo_source = os.path.join(REPO, "examples", "echo_service.mncs")
@@ -336,7 +323,6 @@ def integration_suite(ctx):
         if result is None:
             ctx.check(f"echo {scenario} runs", False, err)
             continue
-        assert_cases(ctx, result, f"ex_{corpus}", "research")
         check_ledger(ctx, oracle, wr)
 
     # Observable service: two framed events stamped by the granted clock.
@@ -352,7 +338,6 @@ def integration_suite(ctx):
     if result is None:
         ctx.check("observable runs", False, err)
     else:
-        assert_cases(ctx, result, "ex_observable", "research")
         sample = os.path.join(TARGET, "observable-sample.bin")
         with open(sample, "wb") as out, open(ledger, "rb") as source:
             out.write(t0.to_bytes(8, "big") + t1.to_bytes(8, "big"))
@@ -388,6 +373,8 @@ def main():
         unit_suite(ctx)
     if args.suite in ("integration", "all"):
         integration_suite(ctx)
+    if args.suite != "static" and ctx.bin_stat is not None:
+        ctx.verify_runs()
     print(f"-- {ctx.passes} passed, {len(ctx.failures)} failed --")
     if ctx.failures:
         print("failures:")

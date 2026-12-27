@@ -61,7 +61,8 @@ ambient authority crosses it. See `docs/rfcs/0002-runtime-simulator.md`.
 ## Prerequisites
 
 - A built `mncs-language` binary (read-only use; this repo never
-  builds or modifies it). Default lookup:
+  builds or modifies it). Dynamic verification uses a profile 0.19
+  `run-app` compiler and the sibling `mncs-stdlib/library`. Default lookup:
   `../mncs-language/target/debug/mncs`.
 - Python 3.8+ (stdlib only) for the harness.
 - `MNCS_LIBRARY_PATH` is set by the harness automatically
@@ -96,7 +97,18 @@ MNCS_LIBRARY_PATH=src:../mncs-language/library \
 ```
 
 Run artifacts land in `target/svc-test/` (git-ignored): per-run
-result JSON, backend artifacts, grant files, ledgers.
+result JSON, backend artifacts, grant files, ledgers and a compact
+`results.json` batch. The native checker reads the checked-in corpus
+for each run. It requires unique case IDs, complete coverage, the
+requested backend, returned status, and a met expectation. Every backend
+must return the same canonical JSON value as the corpus, even if a
+report claims success. A batch holds up to 128 runs with 64 cases per
+run and up to 4096 bytes per canonical value. Replay the last batch with
+
+```bash
+../mncs-language/target/release/mncs run-app applications/results.json \
+  --grant-structured records --step-budget 60000000 -- target/svc-test/results.json
+```
 
 ## Defining a service
 
@@ -130,9 +142,9 @@ let s0: svc.service.Service = svc.service.assemble(cfg, c);
 
 ## Current status and limits
 
-Works now: all 12 modules and all 8 examples assert green on the
-research and current portable-WASM backends (23 unit cases + example
-packs); framed echo + ledger observability run through real grants with
+The unit suite runs 13 modules and two probes on both backends.
+Six pure examples also run on both. Framed echo and ledger
+observability run on the research backend through real grants with
 byte-exact ledgers. The historical SVC-P-021 divergence did not reproduce
 on a clean current `mncs-language` build: the ten old pins were retired,
 and the differential gate remains active. `tests/probes/` keeps the

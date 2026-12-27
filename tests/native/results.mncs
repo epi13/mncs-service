@@ -1,0 +1,77 @@
+mncs 0.19;
+
+module tests.native.results;
+
+use mncs.std.application.v1 as app;
+
+record Target { name: [byte; up_to 128] }
+record Expected { id: [byte; up_to 128], expected: [[byte; up_to 4096]; up_to 1] }
+record Corpus { cases: [Expected; up_to 64] }
+record Observed {
+    case_id: [byte; up_to 128], status: [byte; up_to 64], expectation_met: bool,
+    expected: [[byte; up_to 4096]; up_to 1], returned: [[byte; up_to 4096]; up_to 1]
+}
+record Run {
+    corpus: [byte; up_to 1024], requested: [byte; up_to 128],
+    backend: Target, cases: [Observed; up_to 64]
+}
+record Batch { runs: [Run; up_to 128] }
+
+fn same(a: [byte; up_to 4096], b: [byte; up_to 4096]) -> (result: bool) {
+    if a.len != b.len { return false; }
+    iterate i over a carrying ok: bool = true {
+        next ok = ok && a[i] == b[i];
+    }
+    return ok;
+}
+
+// All Service cases have concrete expected values. Requiring each backend
+// to return the same canonical corpus value also proves pairwise agreement.
+fn matches(corpus: Corpus, run: Run) -> (result: bool) {
+    if run.requested.len == 0 || !same(run.requested, run.backend.name) { return false; }
+    if corpus.cases.len == 0 || corpus.cases.len != run.cases.len { return false; }
+    // The ex_ and ledger_ fixtures each represent one grant scenario.
+    if run.corpus.len >= 21 {
+        let ledger: bool = same(run.corpus[0..21], [116, 101, 115, 116, 115, 47, 99, 111, 114, 112, 111, 114, 97, 47, 108, 101, 100, 103, 101, 114, 95]);
+        if ledger && corpus.cases.len != 1 { return false; }
+    }
+    if run.corpus.len >= 17 {
+        let example: bool = same(run.corpus[0..17], [116,101,115,116,115,47,99,111,114,112,111,114,97,47,101,120,95]);
+        if example && corpus.cases.len != 1 { return false; }
+    }
+    iterate i over corpus.cases carrying ok: bool = true {
+        let wanted: Expected = corpus.cases[i];
+        if wanted.id.len == 0 || wanted.expected.len != 1 { return false; }
+        iterate j over corpus.cases carrying unique: bool = true {
+            next unique = unique && (i == j || !same(wanted.id, corpus.cases[j].id));
+        }
+        iterate k over run.cases carrying hits: u64 = 0 {
+            let row: Observed = run.cases[k];
+            let found: bool = same(wanted.id, row.case_id);
+            if found {
+                if !row.expectation_met || !same(row.status, [114,101,116,117,114,110,101,100]) { return false; }
+                if row.expected.len != 1 || row.returned.len != 1 { return false; }
+                if !same(wanted.expected[0], row.expected[0]) || !same(wanted.expected[0], row.returned[0]) { return false; }
+            }
+            next hits = hits + select(found, 1, 0);
+        }
+        next ok = ok && unique && hits == 1;
+    }
+    return ok;
+}
+
+fn main(context: ApplicationContext) -> (result: ApplicationExit)
+    capability records
+    effect structured_read authorized_by records
+{
+    if context.argv_count != 1 { return app.failure([101,120,112,101,99,116,101,100,32,114,101,115,117,108,116,115,32,98,97,116,99,104], 2); }
+    let batch: Batch = structured_project(context.argv[0], [109,110,99,115,45,115,101,114,118,105,99,101,46,114,101,115,117,108,116,115,47,49], [123,34,114,117,110,115,46,42,46,99,97,115,101,115,46,42,46,101,120,112,101,99,116,101,100,34,58,123,34,97,115,99,105,105,95,106,115,111,110,95,112,97,103,101,115,34,58,116,114,117,101,125,44,34,114,117,110,115,46,42,46,99,97,115,101,115,46,42,46,114,101,116,117,114,110,101,100,34,58,123,34,97,115,99,105,105,95,106,115,111,110,95,112,97,103,101,115,34,58,116,114,117,101,125,125]);
+    if batch.runs.len == 0 { return app.failure([101,109,112,116,121,32,114,101,115,117,108,116,115,32,98,97,116,99,104], 2); }
+    iterate i over batch.runs carrying checked: u64 = 0 {
+        let run: Run = batch.runs[i];
+        let corpus: Corpus = structured_project(run.corpus, [48,46,49], [123,34,99,97,115,101,115,46,42,46,101,120,112,101,99,116,101,100,34,58,123,34,97,115,99,105,105,95,106,115,111,110,95,112,97,103,101,115,34,58,116,114,117,101,125,125]);
+        if !matches(corpus, run) { return app.failure(run.corpus, 1); }
+        next checked = checked + 1;
+    }
+    return app.success([83,101,114,118,105,99,101,32,114,101,115,117,108,116,115,32,118,101,114,105,102,105,101,100]);
+}
