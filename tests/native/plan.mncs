@@ -1,0 +1,88 @@
+mncs 0.19;
+
+module tests.native.plan;
+
+use mncs.std.application.v1 as app;
+
+record Task {
+    group: [byte; up_to 32], source: [byte; up_to 256], corpus: [byte; up_to 256],
+    tag: [byte; up_to 128], mode: [byte; up_to 32], channel: [byte; up_to 64], input_hex: [byte; up_to 64]
+}
+record Suite { tasks: [Task; up_to 64] }
+record Step { task: Task, backend: [byte; up_to 128], label: [byte; up_to 16] }
+record Plan { schema_version: [byte; up_to 64], steps: [Step; up_to 128] }
+record Buffer { steps: [Step; 128], count: u64 }
+
+fn equal(a: [byte; up_to 1024], b: [byte; up_to 1024]) -> (result: bool) {
+    if a.len != b.len { return false; }
+    iterate i over a carrying ok: bool = true {
+        next ok = ok && a[i] == b[i];
+    }
+    return ok;
+}
+
+fn append(buf: Buffer, step: Step) -> (result: Buffer) {
+    return Buffer { steps: replace(buf.steps, buf.count, step), count: buf.count + 1 };
+}
+
+// Pure tasks run on every selected backend. Effectful service steps and
+// their ledger probes must stay adjacent on the research backend.
+fn expand(buf: Buffer, task: Task, suite: [byte; up_to 1024], choice: [byte; up_to 1024]) -> (result: Buffer) {
+    if !equal(suite, [97, 108, 108]) && !equal(task.group, suite) { return buf; }
+    let research: Step = Step { task: task, backend: [109, 110, 99, 115, 45, 114, 101, 115, 101, 97, 114, 99, 104, 45, 98, 121, 116, 101, 99, 111, 100, 101], label: [114, 101, 115, 101, 97, 114, 99, 104] };
+    let wasm: Step = Step { task: task, backend: [109, 110, 99, 115, 45, 112, 111, 114, 116, 97, 98, 108, 101, 45, 119, 97, 115, 109, 45, 109, 118, 112], label: [119, 97, 115, 109] };
+    if !equal(task.mode, [112, 117, 114, 101]) || equal(choice, [114, 101, 115, 101, 97, 114, 99, 104]) { return append(buf, research); }
+    if equal(choice, [119, 97, 115, 109]) { return append(buf, wasm); }
+    return append(append(buf, research), wasm);
+}
+
+// A ledger may only consume the immediately preceding producer's bytes.
+fn paired(tasks: [Task; up_to 64], i: u64) -> (result: bool) {
+    let task: Task = tasks[i];
+    if equal(task.mode, [112,117,114,101]) { return task.channel.len == 0; }
+    if task.channel.len == 0 || !equal(task.group, [105,110,116,101,103,114,97,116,105,111,110]) { return false; }
+    if equal(task.mode, [114,101,97,100]) {
+        if i == 0 { return false; }
+        let prior: Task = tasks[i - 1];
+        return equal(prior.channel, task.channel) && (equal(prior.mode, [101,99,104,111]) || equal(prior.mode, [99,108,111,99,107]));
+    }
+    if i + 1 == tasks.len { return false; }
+    let following: Task = tasks[i + 1];
+    return equal(following.mode, [114,101,97,100]) && equal(following.channel, task.channel);
+}
+
+fn schedule(suite: [byte; up_to 1024], choice: [byte; up_to 1024]) -> (result: Plan)
+    capability records
+    effect structured_read authorized_by records
+{
+    let catalog: Suite = structured_read([116, 101, 115, 116, 115, 47, 115, 117, 105, 116, 101, 46, 106, 115, 111, 110], [109, 110, 99, 115, 45, 115, 101, 114, 118, 105, 99, 101, 46, 115, 117, 105, 116, 101, 47, 49]);
+    let empty: Plan = Plan { schema_version: [109, 110, 99, 115, 45, 115, 101, 114, 118, 105, 99, 101, 46, 112, 108, 97, 110, 47, 49], steps: [] };
+    if catalog.tasks.len == 0 { return empty; }
+    if !equal(suite, [97, 108, 108]) && !equal(suite, [117, 110, 105, 116]) && !equal(suite, [105, 110, 116, 101, 103, 114, 97, 116, 105, 111, 110]) { return empty; }
+    if !equal(choice, [98, 111, 116, 104]) && !equal(choice, [114, 101, 115, 101, 97, 114, 99, 104]) && !equal(choice, [119, 97, 115, 109]) { return empty; }
+    let blank: Step = Step { task: catalog.tasks[0], backend: [], label: [] };
+    iterate i over catalog.tasks carrying buf: Buffer = Buffer { steps: [blank; 128], count: 0 } {
+        let task: Task = catalog.tasks[i];
+        if !equal(task.group, [117, 110, 105, 116]) && !equal(task.group, [105, 110, 116, 101, 103, 114, 97, 116, 105, 111, 110]) { return empty; }
+        if !equal(task.mode, [112, 117, 114, 101]) && !equal(task.mode, [101, 99, 104, 111]) && !equal(task.mode, [99, 108, 111, 99, 107]) && !equal(task.mode, [114, 101, 97, 100]) { return empty; }
+        if !paired(catalog.tasks, i) { return empty; }
+        iterate j over catalog.tasks carrying unique: bool = true {
+            next unique = unique && (i == j || !equal(task.corpus, catalog.tasks[j].corpus));
+        }
+        if !unique { return empty; }
+        next buf = expand(buf, task, suite, choice);
+    }
+    return Plan { ..empty, steps: buf.steps[0..buf.count] };
+}
+
+fn main(context: ApplicationContext) -> (result: ApplicationExit)
+    capability records
+    effect structured_read authorized_by records
+    effect structured_write authorized_by records
+{
+    if context.argv_count != 3 { return app.failure([101, 120, 112, 101, 99, 116, 101, 100, 32, 115, 117, 105, 116, 101, 44, 32, 98, 97, 99, 107, 101, 110, 100, 32, 97, 110, 100, 32, 112, 108, 97, 110, 32, 112, 97, 116, 104], 2); }
+    let plan: Plan = schedule(context.argv[0], context.argv[1]);
+    if plan.steps.len == 0 { return app.failure([105, 110, 118, 97, 108, 105, 100, 32, 111, 114, 32, 101, 109, 112, 116, 121, 32, 115, 99, 104, 101, 100, 117, 108, 101], 2); }
+    if structured_write(context.argv[2], plan.schema_version, plan) == 0 { return app.failure([99, 97, 110, 110, 111, 116, 32, 119, 114, 105, 116, 101, 32, 112, 108, 97, 110], 1); }
+    return app.success([]);
+}

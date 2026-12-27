@@ -36,13 +36,7 @@ import time
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.path.join(REPO, "src")
-CORPORA = os.path.join(REPO, "tests", "corpora")
 TARGET = os.path.join(REPO, "target", "svc-test")
-
-BACKENDS = {
-    "research": "mncs-research-bytecode",
-    "wasm": "mncs-portable-wasm-mvp",
-}
 
 # ---------------------------------------------------------------------------
 # Harness context.
@@ -52,9 +46,7 @@ class Ctx:
         self.failures = []
         self.runs = []
         self.passes = 0
-        backend_sel = args.backend
-        names = ["research", "wasm"] if backend_sel == "both" else [backend_sel]
-        self.backends = [(n, BACKENDS[n]) for n in names]
+        self.selection = [args.suite, args.backend]
         self.mncs_bin = (
             args.mncs_bin
             or os.environ.get("MNCS_BIN")
@@ -143,7 +135,7 @@ class Ctx:
         proc = subprocess.run(
             [self.mncs_bin, "run-app", "applications/results.json",
              "--grant-structured", "records", "--step-budget", "60000000",
-             "--", "target/svc-test/results.json"],
+             "--", "target/svc-test/results.json", *self.selection],
             cwd=REPO, capture_output=True, text=True, timeout=600, check=False)
         self.check(f"native verification of {len(self.runs)} experiment reports",
                    proc.returncode == 0, proc.stderr[-1000:])
@@ -165,106 +157,61 @@ def static_suite(ctx):
 
 
 # ---------------------------------------------------------------------------
-# Unit suite.
+# Native schedule and granted experiment transport.
 
-UNIT = ["lifecycle", "errors", "retry", "time", "queue", "worker",
-        "framing", "config", "observe", "contract", "shutdown", "service",
-        "store_index_protocol"]
-
-def unit_suite(ctx):
-    print("== unit ==")
-    # (source-file, corpus-stem) pairs: library modules plus the
-    # backend-differential probe (tests/probes/).
-    targets = [(os.path.join(SRC, "svc", mod + ".mncs"), mod) for mod in UNIT]
-    targets.append((os.path.join(REPO, "tests", "probes", "wasm_match_records.mncs"),
-                    "probe_wasm_match_records"))
-    targets.append((os.path.join(REPO, "tests", "probes", "ledger.mncs"), "probe_ledger"))
-    for name, backend in ctx.backends:
-        ctx.backend = backend
-        print(f"-- backend {name} --")
-        for source, stem in targets:
-            corpus = os.path.join(CORPORA, stem + ".json")
-            result, err = ctx.run_experiment(source, corpus, f"unit-{stem}-{name}")
-            if result is None:
-                ctx.check(f"unit {stem}@{name} runs", False, err)
-
-
-# ---------------------------------------------------------------------------
-# Integration suite.
-
-PURE_EXAMPLES = (
-    "minimal_service", "worker_service", "backpressure_demo",
-    "graceful_shutdown", "retry_client", "contract_demo",
-)
-
-
-def example_corpus(name):
-    return os.path.join(CORPORA, f"ex_{name}.json")
-
-
-def check_ledger(ctx, name, path):
-    stem = f"ledger_{name}"
-    result, err = ctx.run_experiment(
-        os.path.join(REPO, "tests", "probes", "ledger.mncs"),
-        os.path.join(CORPORA, stem + ".json"), stem,
-        grants=["--grant-read", f"sample={path}"])
-    if result is None:
-        ctx.check(f"{stem} runs", False, err)
-
-
-def integration_suite(ctx):
-    print("== integration ==")
-    # Pure examples behave like unit corpora (plus cross-backend check).
-    for ex in PURE_EXAMPLES:
-        corpus = example_corpus(ex)
-        source = os.path.join(REPO, "examples", ex + ".mncs")
-        for name, backend in ctx.backends:
-            ctx.backend = backend
-            result, err = ctx.run_experiment(source, corpus, f"ex-{ex}-{name}")
-            if result is None:
-                ctx.check(f"example {ex}@{name} runs", False, err)
-    # Fixed request vectors keep the test independent of the service encoder.
-    ctx.backend = BACKENDS["research"]
-    echo_source = os.path.join(REPO, "examples", "echo_service.mncs")
-    for scenario, corpus, oracle, request in (
-        ("ok", "echo", "echo", bytes.fromhex("a5 01 07 03 0a 14 1e ec")),
-        ("bad", "echo_bad", "rejected", bytes.fromhex("00 01 07 03 0a 14 1e ec")),
-        ("empty", "echo_empty", "silent", b""),
-    ):
-        rd = os.path.join(TARGET, f"echo-{scenario}-request.bin")
-        wr = os.path.join(TARGET, f"echo-{scenario}-ledger.bin")
-        with open(rd, "wb") as fh:
-            fh.write(request)
-        open(wr, "wb").close()
+def run_schedule(ctx):
+    output = "target/svc-test/plan.json"
+    proc = subprocess.run(
+        [ctx.mncs_bin, "run-app", "applications/plan.json",
+         "--grant-structured", "records", "--step-budget", "60000000",
+         "--", *ctx.selection, output],
+        cwd=REPO, capture_output=True, text=True, timeout=600, check=False)
+    if proc.returncode:
+        ctx.check("native experiment plan", False, proc.stderr[-1000:])
+        return
+    with open(os.path.join(REPO, output)) as fh:
+        plan = json.load(fh)
+    for step in plan["steps"]:
+        task = step["task"]
+        ctx.backend = step["backend"]
+        tag, mode, channel = task["tag"], task["mode"], task["channel"]
+        if any("/" in item or "\\" in item or ":" in item or item in (".", "..")
+               for item in (tag, channel, step["label"])):
+            raise ValueError("invalid experiment output name")
+        ledger = os.path.join(TARGET, channel + ".bin")
+        grants = []
+        if mode == "pure":
+            tag += "-" + step["label"]
+        elif mode == "read":
+            grants = ["--grant-read", f"sample={ledger}"]
+        elif mode == "echo":
+            request = os.path.join(TARGET, channel + "-request.bin")
+            with open(request, "wb") as fh:
+                fh.write(bytes.fromhex(task["input_hex"]))
+            open(ledger, "wb").close()
+            grants = ["--grant-read", f"req_reader={request}",
+                      "--grant-write", f"resp_writer={ledger}"]
+        elif mode == "clock":
+            raw_ledger = os.path.join(TARGET, channel + "-raw.bin")
+            open(raw_ledger, "wb").close()
+            grants = ["--grant-time", "ticker", "--grant-write", f"ledger={raw_ledger}"]
+            start = time.time_ns() // 1_000_000
+        else:
+            raise ValueError(f"unsupported grant mode {mode}")
         result, err = ctx.run_experiment(
-            echo_source, example_corpus(corpus), f"ex-echo-{scenario}",
-            grants=["--grant-read", f"req_reader={rd}", "--grant-write", f"resp_writer={wr}"])
+            os.path.join(REPO, task["source"]), os.path.join(REPO, task["corpus"]),
+            tag, grants=grants)
         if result is None:
-            ctx.check(f"echo {scenario} runs", False, err)
-            continue
-        check_ledger(ctx, oracle, wr)
+            ctx.check(tag, False, err)
+            return
+        if mode == "clock":
+            end = time.time_ns() // 1_000_000
+            with open(raw_ledger, "rb") as fh:
+                raw = fh.read(64)
+            with open(ledger, "wb") as fh:
+                fh.write(start.to_bytes(8, "big") + end.to_bytes(8, "big") + raw)
+    ctx.verify_runs()
 
-    # Observable service: two framed events stamped by the granted clock.
-    obs_corpus = example_corpus("observable")
-    obs_source = os.path.join(REPO, "examples", "observable_service.mncs")
-    ledger = os.path.join(TARGET, "obs-ledger.bin")
-    open(ledger, "wb").close()
-    t0 = int(time.time() * 1000)
-    result, err = ctx.run_experiment(
-        obs_source, obs_corpus, "ex-observable",
-        grants=["--grant-time", "ticker", "--grant-write", f"ledger={ledger}"])
-    t1 = int(time.time() * 1000)
-    if result is None:
-        ctx.check("observable runs", False, err)
-    else:
-        sample = os.path.join(TARGET, "observable-sample.bin")
-        with open(sample, "wb") as out, open(ledger, "rb") as source:
-            out.write(t0.to_bytes(8, "big") + t1.to_bytes(8, "big"))
-            out.write(source.read(64))
-        check_ledger(ctx, "observable", sample)
-
-
-# ---------------------------------------------------------------------------
 
 def main():
     parser = argparse.ArgumentParser()
@@ -292,12 +239,8 @@ def main():
         return 1
     if args.suite in ("static", "all"):
         static_suite(ctx)
-    if args.suite in ("unit", "all"):
-        unit_suite(ctx)
-    if args.suite in ("integration", "all"):
-        integration_suite(ctx)
     if args.suite != "static":
-        ctx.verify_runs()
+        run_schedule(ctx)
     print(f"-- {ctx.passes} passed, {len(ctx.failures)} failed --")
     if ctx.failures:
         print("failures:")

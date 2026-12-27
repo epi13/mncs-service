@@ -2,6 +2,7 @@ mncs 0.19;
 
 module tests.native.results;
 
+use tests.native.plan as plans;
 use mncs.std.application.v1 as app;
 
 record Target { name: [byte; up_to 128] }
@@ -64,9 +65,20 @@ fn main(context: ApplicationContext) -> (result: ApplicationExit)
     capability records
     effect structured_read authorized_by records
 {
-    if context.argv_count != 1 { return app.failure([101,120,112,101,99,116,101,100,32,114,101,115,117,108,116,115,32,98,97,116,99,104], 2); }
+    if context.argv_count != 1 && context.argv_count != 3 { return app.failure([101,120,112,101,99,116,101,100,32,114,101,115,117,108,116,115,32,98,97,116,99,104], 2); }
     let batch: Batch = structured_project(context.argv[0], [109,110,99,115,45,115,101,114,118,105,99,101,46,114,101,115,117,108,116,115,47,49], [123,34,114,117,110,115,46,42,46,99,97,115,101,115,46,42,46,101,120,112,101,99,116,101,100,34,58,123,34,97,115,99,105,105,95,106,115,111,110,95,112,97,103,101,115,34,58,116,114,117,101,125,44,34,114,117,110,115,46,42,46,99,97,115,101,115,46,42,46,114,101,116,117,114,110,101,100,34,58,123,34,97,115,99,105,105,95,106,115,111,110,95,112,97,103,101,115,34,58,116,114,117,101,125,125]);
     if batch.runs.len == 0 { return app.failure([101,109,112,116,121,32,114,101,115,117,108,116,115,32,98,97,116,99,104], 2); }
+    if context.argv_count == 3 {
+        let plan: Plan = plans.schedule(context.argv[1], context.argv[2]);
+        if plan.steps.len != batch.runs.len { return app.failure([105, 110, 99, 111, 109, 112, 108, 101, 116, 101, 32, 115, 99, 104, 101, 100, 117, 108, 101], 1); }
+        iterate j over plan.steps carrying seen: u64 = 0 {
+            let step: Step = plan.steps[j];
+            if !same(step.task.corpus, batch.runs[j].corpus) || !same(step.backend, batch.runs[j].requested) {
+                return app.failure(step.task.corpus, 1);
+            }
+            next seen = seen + 1;
+        }
+    }
     iterate i over batch.runs carrying checked: u64 = 0 {
         let run: Run = batch.runs[i];
         let corpus: Corpus = structured_project(run.corpus, [48,46,49], [123,34,99,97,115,101,115,46,42,46,101,120,112,101,99,116,101,100,34,58,123,34,97,115,99,105,105,95,106,115,111,110,95,112,97,103,101,115,34,58,116,114,117,101,125,125]);

@@ -109,6 +109,17 @@ single-line declaration heads in up to 64 source files (32 KiB each,
 can have 256 entries and each corpus can have 64 cases. Use the grants
 above so the discovered corpus names resolve under `tests/corpora/`.
 
+The native planner expands `tests/suite.json` into an ordered schedule.
+Pure tasks run once per selected backend. Echo and clock tasks always run
+on research, immediately followed by a probe on the same channel.
+The planner rejects duplicate corpus entries and unpaired ledger reads.
+To inspect the complete schedule, run this from the repository root.
+
+```bash
+../mncs-language/target/release/mncs run-app applications/plan.json \
+  --grant-structured records --step-budget 60000000 -- all both plan.json
+```
+
 Run artifacts land in `target/svc-test/` (git-ignored): per-run
 result JSON, backend artifacts, grant files, ledgers and a compact
 `results.json` batch. The native checker reads the checked-in corpus
@@ -116,11 +127,13 @@ for each run. It requires unique case IDs, complete coverage, the
 requested backend, returned status, and a met expectation. Every backend
 must return the same canonical JSON value as the corpus, even if a
 report claims success. A batch holds up to 128 runs with 64 cases per
-run and up to 4096 bytes per canonical value. Replay the last batch with
+run and up to 4096 bytes per canonical value. To replay a full run and
+check schedule coverage, supply the same suite and backend selections.
+Omitting both selectors checks only the reports present in the batch.
 
 ```bash
 ../mncs-language/target/release/mncs run-app applications/results.json \
-  --grant-structured records --step-budget 60000000 -- target/svc-test/results.json
+  --grant-structured records --step-budget 60000000 -- target/svc-test/results.json all both
 ```
 
 ## Defining a service

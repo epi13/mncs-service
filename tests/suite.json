@@ -1,0 +1,266 @@
+{
+  "schema_version": "mncs-service.suite/1",
+  "tasks": [
+    {
+      "group": "unit",
+      "source": "src/svc/lifecycle.mncs",
+      "corpus": "tests/corpora/lifecycle.json",
+      "tag": "unit-lifecycle",
+      "mode": "pure",
+      "channel": "",
+      "input_hex": ""
+    },
+    {
+      "group": "unit",
+      "source": "src/svc/errors.mncs",
+      "corpus": "tests/corpora/errors.json",
+      "tag": "unit-errors",
+      "mode": "pure",
+      "channel": "",
+      "input_hex": ""
+    },
+    {
+      "group": "unit",
+      "source": "src/svc/retry.mncs",
+      "corpus": "tests/corpora/retry.json",
+      "tag": "unit-retry",
+      "mode": "pure",
+      "channel": "",
+      "input_hex": ""
+    },
+    {
+      "group": "unit",
+      "source": "src/svc/time.mncs",
+      "corpus": "tests/corpora/time.json",
+      "tag": "unit-time",
+      "mode": "pure",
+      "channel": "",
+      "input_hex": ""
+    },
+    {
+      "group": "unit",
+      "source": "src/svc/queue.mncs",
+      "corpus": "tests/corpora/queue.json",
+      "tag": "unit-queue",
+      "mode": "pure",
+      "channel": "",
+      "input_hex": ""
+    },
+    {
+      "group": "unit",
+      "source": "src/svc/worker.mncs",
+      "corpus": "tests/corpora/worker.json",
+      "tag": "unit-worker",
+      "mode": "pure",
+      "channel": "",
+      "input_hex": ""
+    },
+    {
+      "group": "unit",
+      "source": "src/svc/framing.mncs",
+      "corpus": "tests/corpora/framing.json",
+      "tag": "unit-framing",
+      "mode": "pure",
+      "channel": "",
+      "input_hex": ""
+    },
+    {
+      "group": "unit",
+      "source": "src/svc/config.mncs",
+      "corpus": "tests/corpora/config.json",
+      "tag": "unit-config",
+      "mode": "pure",
+      "channel": "",
+      "input_hex": ""
+    },
+    {
+      "group": "unit",
+      "source": "src/svc/observe.mncs",
+      "corpus": "tests/corpora/observe.json",
+      "tag": "unit-observe",
+      "mode": "pure",
+      "channel": "",
+      "input_hex": ""
+    },
+    {
+      "group": "unit",
+      "source": "src/svc/contract.mncs",
+      "corpus": "tests/corpora/contract.json",
+      "tag": "unit-contract",
+      "mode": "pure",
+      "channel": "",
+      "input_hex": ""
+    },
+    {
+      "group": "unit",
+      "source": "src/svc/shutdown.mncs",
+      "corpus": "tests/corpora/shutdown.json",
+      "tag": "unit-shutdown",
+      "mode": "pure",
+      "channel": "",
+      "input_hex": ""
+    },
+    {
+      "group": "unit",
+      "source": "src/svc/service.mncs",
+      "corpus": "tests/corpora/service.json",
+      "tag": "unit-service",
+      "mode": "pure",
+      "channel": "",
+      "input_hex": ""
+    },
+    {
+      "group": "unit",
+      "source": "src/svc/store_index_protocol.mncs",
+      "corpus": "tests/corpora/store_index_protocol.json",
+      "tag": "unit-store_index_protocol",
+      "mode": "pure",
+      "channel": "",
+      "input_hex": ""
+    },
+    {
+      "group": "unit",
+      "source": "tests/probes/wasm_match_records.mncs",
+      "corpus": "tests/corpora/probe_wasm_match_records.json",
+      "tag": "unit-probe_wasm_match_records",
+      "mode": "pure",
+      "channel": "",
+      "input_hex": ""
+    },
+    {
+      "group": "unit",
+      "source": "tests/probes/ledger.mncs",
+      "corpus": "tests/corpora/probe_ledger.json",
+      "tag": "unit-probe_ledger",
+      "mode": "pure",
+      "channel": "",
+      "input_hex": ""
+    },
+    {
+      "group": "integration",
+      "source": "examples/minimal_service.mncs",
+      "corpus": "tests/corpora/ex_minimal_service.json",
+      "tag": "ex-minimal_service",
+      "mode": "pure",
+      "channel": "",
+      "input_hex": ""
+    },
+    {
+      "group": "integration",
+      "source": "examples/worker_service.mncs",
+      "corpus": "tests/corpora/ex_worker_service.json",
+      "tag": "ex-worker_service",
+      "mode": "pure",
+      "channel": "",
+      "input_hex": ""
+    },
+    {
+      "group": "integration",
+      "source": "examples/backpressure_demo.mncs",
+      "corpus": "tests/corpora/ex_backpressure_demo.json",
+      "tag": "ex-backpressure_demo",
+      "mode": "pure",
+      "channel": "",
+      "input_hex": ""
+    },
+    {
+      "group": "integration",
+      "source": "examples/graceful_shutdown.mncs",
+      "corpus": "tests/corpora/ex_graceful_shutdown.json",
+      "tag": "ex-graceful_shutdown",
+      "mode": "pure",
+      "channel": "",
+      "input_hex": ""
+    },
+    {
+      "group": "integration",
+      "source": "examples/retry_client.mncs",
+      "corpus": "tests/corpora/ex_retry_client.json",
+      "tag": "ex-retry_client",
+      "mode": "pure",
+      "channel": "",
+      "input_hex": ""
+    },
+    {
+      "group": "integration",
+      "source": "examples/contract_demo.mncs",
+      "corpus": "tests/corpora/ex_contract_demo.json",
+      "tag": "ex-contract_demo",
+      "mode": "pure",
+      "channel": "",
+      "input_hex": ""
+    },
+    {
+      "group": "integration",
+      "source": "examples/echo_service.mncs",
+      "corpus": "tests/corpora/ex_echo.json",
+      "tag": "ex-echo-ok",
+      "mode": "echo",
+      "channel": "ex-echo-ok",
+      "input_hex": "a50107030a141eec"
+    },
+    {
+      "group": "integration",
+      "source": "tests/probes/ledger.mncs",
+      "corpus": "tests/corpora/ledger_echo.json",
+      "tag": "ledger_echo",
+      "mode": "read",
+      "channel": "ex-echo-ok",
+      "input_hex": ""
+    },
+    {
+      "group": "integration",
+      "source": "examples/echo_service.mncs",
+      "corpus": "tests/corpora/ex_echo_bad.json",
+      "tag": "ex-echo-bad",
+      "mode": "echo",
+      "channel": "ex-echo-bad",
+      "input_hex": "000107030a141eec"
+    },
+    {
+      "group": "integration",
+      "source": "tests/probes/ledger.mncs",
+      "corpus": "tests/corpora/ledger_rejected.json",
+      "tag": "ledger_rejected",
+      "mode": "read",
+      "channel": "ex-echo-bad",
+      "input_hex": ""
+    },
+    {
+      "group": "integration",
+      "source": "examples/echo_service.mncs",
+      "corpus": "tests/corpora/ex_echo_empty.json",
+      "tag": "ex-echo-empty",
+      "mode": "echo",
+      "channel": "ex-echo-empty",
+      "input_hex": ""
+    },
+    {
+      "group": "integration",
+      "source": "tests/probes/ledger.mncs",
+      "corpus": "tests/corpora/ledger_silent.json",
+      "tag": "ledger_silent",
+      "mode": "read",
+      "channel": "ex-echo-empty",
+      "input_hex": ""
+    },
+    {
+      "group": "integration",
+      "source": "examples/observable_service.mncs",
+      "corpus": "tests/corpora/ex_observable.json",
+      "tag": "ex-observable",
+      "mode": "clock",
+      "channel": "observable",
+      "input_hex": ""
+    },
+    {
+      "group": "integration",
+      "source": "tests/probes/ledger.mncs",
+      "corpus": "tests/corpora/ledger_observable.json",
+      "tag": "ledger_observable",
+      "mode": "read",
+      "channel": "observable",
+      "input_hex": ""
+    }
+  ]
+}
