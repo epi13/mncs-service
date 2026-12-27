@@ -12,7 +12,18 @@
     },
     "arguments": [],
     "step_budget": 65536
-   }
+   },
+   "expected": [
+    {
+     "integer": {
+      "value": 26,
+      "type": {
+       "bits": 64,
+       "signed": false
+      }
+     }
+    }
+   ]
   }
  ]
 }

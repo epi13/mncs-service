@@ -46,21 +46,6 @@ BACKENDS = {
 }
 
 # ---------------------------------------------------------------------------
-# Small MNCS value helpers (mirror the corpus encodings).
-
-def I64(value):
-    return {"integer": {"value": value, "type": {"bits": 64, "signed": True}}}
-
-
-def U64(value):
-    return {"integer": {"value": value, "type": {"bits": 64, "signed": False}}}
-
-
-def byte_seq(values):
-    return {"sequence": {"values": [{"byte": {"value": v}} for v in values]}}
-
-
-# ---------------------------------------------------------------------------
 # Independent framing oracle (Python reimplementation of svc.framing).
 
 MAGIC = 165
@@ -265,6 +250,9 @@ UNIT = ["lifecycle", "errors", "retry", "time", "queue", "worker",
 
 def assert_cases(ctx, result, corpus_name, backend_name):
     cases = result.get("cases", [])
+    if corpus_name.startswith("ex_"):
+        ctx.check(f"{corpus_name}@{backend_name} single checked example",
+                  len(cases) == 1 and "expected" in cases[0])
     for c in cases:
         label = f"{corpus_name}:{c.get('case_id')}@{backend_name}"
         ctx.check(f"{label} returned", c.get("status") == "returned",
@@ -308,47 +296,14 @@ def unit_suite(ctx):
 # ---------------------------------------------------------------------------
 # Integration suite.
 
-PURE_EXAMPLES = [
-    ("minimal_service", "run", [], I64(200001)),
-    ("worker_service", "run", [], I64(200002)),
-    ("backpressure_demo", "run", [], I64(200003)),
-    ("graceful_shutdown", "run", [], I64(200004)),
-    ("retry_client", "run", [], I64(200005)),
-    ("contract_demo", "run", [], I64(200006)),
-]
+PURE_EXAMPLES = (
+    "minimal_service", "worker_service", "backpressure_demo",
+    "graceful_shutdown", "retry_client", "contract_demo",
+)
 
 
-def write_corpus(name, cases):
-    # Example corpora are generated, not hand-edited; rewrite only on
-    # content change so runs don't churn mtimes.
-    path = os.path.join(CORPORA, name + ".json")
-    doc = {"schema_version": "0.1", "name": name, "cases": cases}
-    text = json.dumps(doc, indent=1) + "\n"
-    try:
-        with open(path) as fh:
-            if fh.read() == text:
-                return path
-    except OSError:
-        pass
-    with open(path, "w") as fh:
-        fh.write(text)
-    return path
-
-
-def mk_case(cid, module, fn, args=(), expected=(), budget=65536):
-    c = {"id": cid, "request": {"schema_version": "0.1",
-         "target": {"module": module, "function": fn},
-         "arguments": list(args), "step_budget": budget}}
-    if expected != ():
-        c["expected"] = list(expected)
-    return c
-
-
-def ret_u64(case):
-    vals = case.get("returned") or []
-    if len(vals) == 1 and "integer" in vals[0]:
-        return vals[0]["integer"]["value"]
-    return None
+def example_corpus(name):
+    return os.path.join(CORPORA, f"ex_{name}.json")
 
 
 def integration_suite(ctx):
@@ -357,8 +312,8 @@ def integration_suite(ctx):
         return
     # Pure examples behave like unit corpora (plus cross-backend check).
     pure_returns = {}
-    for ex, fn, args, expected in PURE_EXAMPLES:
-        corpus = write_corpus(f"ex_{ex}", [mk_case("run", f"examples.{ex}", fn, args, [expected])])
+    for ex in PURE_EXAMPLES:
+        corpus = example_corpus(ex)
         source = os.path.join(REPO, "examples", ex + ".mncs")
         for name, backend in ctx.backends:
             ctx.backend = backend
@@ -375,7 +330,6 @@ def integration_suite(ctx):
                 ctx.check(f"example {ex} research==wasm", same)
     # Effectful echo: same corpus, three grant scenarios, research backend.
     ctx.backend = BACKENDS["research"]
-    echo_corpus = write_corpus("ex_echo", [mk_case("serve", "examples.echo_service", "serve")])
     echo_source = os.path.join(REPO, "examples", "echo_service.mncs")
 
     def grant_files(payload_bytes):
@@ -390,15 +344,12 @@ def integration_suite(ctx):
     # Scenario 1: valid frame op 7, payload [10, 20, 30].
     rd, wr = grant_files(frame(7, [10, 20, 30]))
     result, err = ctx.run_experiment(
-        echo_source, echo_corpus, "ex-echo-ok",
+        echo_source, example_corpus("echo"), "ex-echo-ok",
         grants=["--grant-read", f"req_reader={rd}", "--grant-write", f"resp_writer={wr}"])
     if result is None:
         ctx.check("echo ok runs", False, err)
     else:
-        cases = assert_cases(ctx, result, "ex_echo", "research")
-        _ = cases
-        got = ret_u64(result["cases"][0])
-        ctx.check("echo ok returns 8", got == 8, f"got {got}")
+        assert_cases(ctx, result, "ex_echo", "research")
         ledger = open(wr, "rb").read()
         try:
             op, payload = parse_frame(ledger)
@@ -412,14 +363,12 @@ def integration_suite(ctx):
     bad[0] = 0
     rd, wr = grant_files(bytes(bad))
     result, err = ctx.run_experiment(
-        echo_source, echo_corpus, "ex-echo-bad",
+        echo_source, example_corpus("echo_bad"), "ex-echo-bad",
         grants=["--grant-read", f"req_reader={rd}", "--grant-write", f"resp_writer={wr}"])
     if result is None:
         ctx.check("echo bad runs", False, err)
     else:
-        assert_cases(ctx, result, "ex_echo", "research")
-        got = ret_u64(result["cases"][0])
-        ctx.check("echo bad returns 6", got == 6, f"got {got}")
+        assert_cases(ctx, result, "ex_echo_bad", "research")
         ledger = open(wr, "rb").read()
         try:
             op, payload = parse_frame(ledger)
@@ -431,18 +380,16 @@ def integration_suite(ctx):
     # Scenario 3: empty read emits nothing.
     rd, wr = grant_files(b"")
     result, err = ctx.run_experiment(
-        echo_source, echo_corpus, "ex-echo-empty",
+        echo_source, example_corpus("echo_empty"), "ex-echo-empty",
         grants=["--grant-read", f"req_reader={rd}", "--grant-write", f"resp_writer={wr}"])
     if result is None:
         ctx.check("echo empty runs", False, err)
     else:
-        assert_cases(ctx, result, "ex_echo", "research")
-        got = ret_u64(result["cases"][0])
-        ctx.check("echo empty returns 0", got == 0, f"got {got}")
+        assert_cases(ctx, result, "ex_echo_empty", "research")
         ctx.check("echo empty ledger empty", open(wr, "rb").read() == b"")
 
     # Observable service: two framed events stamped by the granted clock.
-    obs_corpus = write_corpus("ex_observable", [mk_case("report", "examples.observable_service", "report")])
+    obs_corpus = example_corpus("observable")
     obs_source = os.path.join(REPO, "examples", "observable_service.mncs")
     ledger = os.path.join(TARGET, "obs-ledger.bin")
     open(ledger, "wb").close()
@@ -455,8 +402,6 @@ def integration_suite(ctx):
         ctx.check("observable runs", False, err)
     else:
         assert_cases(ctx, result, "ex_observable", "research")
-        got = ret_u64(result["cases"][0])
-        ctx.check("observable returns 26", got == 26, f"got {got}")
         blob = open(ledger, "rb").read()
         try:
             op1, pay1 = parse_frame(blob[:13])

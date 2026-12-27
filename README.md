@@ -44,7 +44,10 @@ ambient authority crosses it. See `docs/rfcs/0002-runtime-simulator.md`.
   backpressure, graceful shutdown, observable (ledger events),
   retry client, contract matrix.
 - `tests/corpora/` — execution corpora with toolchain-checked
-  `expected` values (23 unit cases + example cases).
+  `expected` values. The harness reads these files without rewriting
+  them. The three echo corpora cover valid, bad-magic and empty input
+  separately. MNCS checks the return values for each case and for the
+  observable service. The independent ledger checks still run.
 - `tools/svc_test.py` — the test harness (static checks, backend
   runs, grant scenarios, independent framing oracle).
 - `docs/` — `ARCHITECTURE.md` (as built), `LANGUAGE_PRESSURES.md`
