@@ -20,7 +20,7 @@ never built here) over the checked-in corpora in tests/corpora/:
   corpora must additionally agree byte-for-byte across backends.
 - integration: example programs, including effectful steps driven with
   explicit capability grants. Ledger bytes are decoded by an
-  independent Python framing oracle (not by the MNCS codec under
+  independent MNCS framing oracle (not by the MNCS codec under
   test), so malformed output cannot hide behind the implementation.
 
 Exit status is nonzero on any failure. Run artifacts land in
@@ -44,30 +44,6 @@ BACKENDS = {
     "research": "mncs-research-bytecode",
     "wasm": "mncs-portable-wasm-mvp",
 }
-
-# ---------------------------------------------------------------------------
-# Independent framing oracle (Python reimplementation of svc.framing).
-
-MAGIC = 165
-VERSION = 1
-
-
-def frame(op, payload):
-    assert len(payload) <= 56
-    body = bytes([MAGIC, VERSION, op & 0xFF, len(payload)]) + bytes(payload)
-    return body + bytes([sum(body) % 256])
-
-
-def parse_frame(blob):
-    assert len(blob) >= 5, f"truncated: {len(blob)}"
-    assert blob[0] == MAGIC, f"bad magic: {blob[0]}"
-    assert blob[1] == VERSION, f"bad version: {blob[1]}"
-    op, ln = blob[2], blob[3]
-    assert ln <= 56, f"oversized: {ln}"
-    assert len(blob) == ln + 5, f"length mismatch: {len(blob)} != {ln + 5}"
-    assert blob[ln + 4] == sum(blob[: ln + 4]) % 256, "bad checksum"
-    return op, bytes(blob[4: ln + 4])
-
 
 # ---------------------------------------------------------------------------
 # Harness context.
@@ -250,7 +226,7 @@ UNIT = ["lifecycle", "errors", "retry", "time", "queue", "worker",
 
 def assert_cases(ctx, result, corpus_name, backend_name):
     cases = result.get("cases", [])
-    if corpus_name.startswith("ex_"):
+    if corpus_name.startswith(("ex_", "ledger_")):
         ctx.check(f"{corpus_name}@{backend_name} single checked example",
                   len(cases) == 1 and "expected" in cases[0])
     for c in cases:
@@ -274,6 +250,7 @@ def unit_suite(ctx):
     targets = [(os.path.join(SRC, "svc", mod + ".mncs"), mod) for mod in UNIT]
     targets.append((os.path.join(REPO, "tests", "probes", "wasm_match_records.mncs"),
                     "probe_wasm_match_records"))
+    targets.append((os.path.join(REPO, "tests", "probes", "ledger.mncs"), "probe_ledger"))
     for name, backend in ctx.backends:
         ctx.backend = backend
         print(f"-- backend {name} --")
@@ -306,6 +283,18 @@ def example_corpus(name):
     return os.path.join(CORPORA, f"ex_{name}.json")
 
 
+def check_ledger(ctx, name, path):
+    stem = f"ledger_{name}"
+    result, err = ctx.run_experiment(
+        os.path.join(REPO, "tests", "probes", "ledger.mncs"),
+        os.path.join(CORPORA, stem + ".json"), stem,
+        grants=["--grant-read", f"sample={path}"])
+    if result is None:
+        ctx.check(f"{stem} runs", False, err)
+    else:
+        assert_cases(ctx, result, stem, "research")
+
+
 def integration_suite(ctx):
     print("== integration ==")
     if not ctx.need_binary():
@@ -328,65 +317,27 @@ def integration_suite(ctx):
                 names = list(per)
                 same = json.dumps(per[names[0]], sort_keys=True) == json.dumps(per[names[1]], sort_keys=True)
                 ctx.check(f"example {ex} research==wasm", same)
-    # Effectful echo: same corpus, three grant scenarios, research backend.
+    # Fixed request vectors keep the test independent of the service encoder.
     ctx.backend = BACKENDS["research"]
     echo_source = os.path.join(REPO, "examples", "echo_service.mncs")
-
-    def grant_files(payload_bytes):
-        rd = os.path.join(TARGET, "echo-request.bin")
-        wr = os.path.join(TARGET, "echo-ledger.bin")
+    for scenario, corpus, oracle, request in (
+        ("ok", "echo", "echo", bytes.fromhex("a5 01 07 03 0a 14 1e ec")),
+        ("bad", "echo_bad", "rejected", bytes.fromhex("00 01 07 03 0a 14 1e ec")),
+        ("empty", "echo_empty", "silent", b""),
+    ):
+        rd = os.path.join(TARGET, f"echo-{scenario}-request.bin")
+        wr = os.path.join(TARGET, f"echo-{scenario}-ledger.bin")
         with open(rd, "wb") as fh:
-            fh.write(payload_bytes)
-        with open(wr, "wb") as fh:
-            fh.write(b"")
-        return rd, wr
-
-    # Scenario 1: valid frame op 7, payload [10, 20, 30].
-    rd, wr = grant_files(frame(7, [10, 20, 30]))
-    result, err = ctx.run_experiment(
-        echo_source, example_corpus("echo"), "ex-echo-ok",
-        grants=["--grant-read", f"req_reader={rd}", "--grant-write", f"resp_writer={wr}"])
-    if result is None:
-        ctx.check("echo ok runs", False, err)
-    else:
-        assert_cases(ctx, result, "ex_echo", "research")
-        ledger = open(wr, "rb").read()
-        try:
-            op, payload = parse_frame(ledger)
-            ctx.check("echo ok ledger echoes frame", op == 7 and payload == bytes([10, 20, 30]),
-                      f"op={op} payload={list(payload)}")
-        except AssertionError as exc:
-            ctx.check("echo ok ledger echoes frame", False, str(exc))
-
-    # Scenario 2: bad magic -> rejection frame op 0, rank 2, length 6.
-    bad = bytearray(frame(7, [10, 20, 30]))
-    bad[0] = 0
-    rd, wr = grant_files(bytes(bad))
-    result, err = ctx.run_experiment(
-        echo_source, example_corpus("echo_bad"), "ex-echo-bad",
-        grants=["--grant-read", f"req_reader={rd}", "--grant-write", f"resp_writer={wr}"])
-    if result is None:
-        ctx.check("echo bad runs", False, err)
-    else:
-        assert_cases(ctx, result, "ex_echo_bad", "research")
-        ledger = open(wr, "rb").read()
-        try:
-            op, payload = parse_frame(ledger)
-            ctx.check("echo bad ledger rejects rank 2", op == 0 and payload == bytes([2]),
-                      f"op={op} payload={list(payload)}")
-        except AssertionError as exc:
-            ctx.check("echo bad ledger rejects rank 2", False, str(exc))
-
-    # Scenario 3: empty read emits nothing.
-    rd, wr = grant_files(b"")
-    result, err = ctx.run_experiment(
-        echo_source, example_corpus("echo_empty"), "ex-echo-empty",
-        grants=["--grant-read", f"req_reader={rd}", "--grant-write", f"resp_writer={wr}"])
-    if result is None:
-        ctx.check("echo empty runs", False, err)
-    else:
-        assert_cases(ctx, result, "ex_echo_empty", "research")
-        ctx.check("echo empty ledger empty", open(wr, "rb").read() == b"")
+            fh.write(request)
+        open(wr, "wb").close()
+        result, err = ctx.run_experiment(
+            echo_source, example_corpus(corpus), f"ex-echo-{scenario}",
+            grants=["--grant-read", f"req_reader={rd}", "--grant-write", f"resp_writer={wr}"])
+        if result is None:
+            ctx.check(f"echo {scenario} runs", False, err)
+            continue
+        assert_cases(ctx, result, f"ex_{corpus}", "research")
+        check_ledger(ctx, oracle, wr)
 
     # Observable service: two framed events stamped by the granted clock.
     obs_corpus = example_corpus("observable")
@@ -402,20 +353,11 @@ def integration_suite(ctx):
         ctx.check("observable runs", False, err)
     else:
         assert_cases(ctx, result, "ex_observable", "research")
-        blob = open(ledger, "rb").read()
-        try:
-            op1, pay1 = parse_frame(blob[:13])
-            op2, pay2 = parse_frame(blob[13:])
-            at1 = int.from_bytes(pay1, "big")
-            at2 = int.from_bytes(pay2, "big")
-            ctx.check("observable two framed events",
-                      op1 == 1 and op2 == 2 and len(blob) == 26,
-                      f"ops={op1},{op2} len={len(blob)}")
-            ctx.check("observable instants plausible",
-                      t0 - 5000 <= at1 <= t1 + 5000 and t0 - 5000 <= at2 <= t1 + 5000,
-                      f"at={at1},{at2} window={t0}..{t1}")
-        except AssertionError as exc:
-            ctx.check("observable ledger parses", False, str(exc))
+        sample = os.path.join(TARGET, "observable-sample.bin")
+        with open(sample, "wb") as out, open(ledger, "rb") as source:
+            out.write(t0.to_bytes(8, "big") + t1.to_bytes(8, "big"))
+            out.write(source.read(64))
+        check_ledger(ctx, "observable", sample)
 
 
 # ---------------------------------------------------------------------------

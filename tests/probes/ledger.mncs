@@ -1,0 +1,96 @@
+mncs 0.13;
+
+// Independent wire oracle. Do not import the production codec here.
+// Each valid input is shorter than the 64-byte read limit, so a long
+// ledger cannot pass by presenting a valid prefix.
+module probe.ledger;
+
+fn echo() -> (result: u64)
+    capability sample
+    effect host_read authorized_by sample
+{
+    let data: [byte; up_to 64] = host_read();
+    let golden: [byte; up_to 64] = [165,1,7,3,10,20,30,236];
+    return select(equal(data, golden), 1, 0);
+}
+
+fn rejected() -> (result: u64)
+    capability sample
+    effect host_read authorized_by sample
+{
+    let data: [byte; up_to 64] = host_read();
+    let golden: [byte; up_to 64] = [165,1,0,1,2,169];
+    return select(equal(data, golden), 1, 0);
+}
+
+fn silent() -> (result: u64)
+    capability sample
+    effect host_read authorized_by sample
+{
+    let data: [byte; up_to 64] = host_read();
+    return select(data.len == 0, 1, 0);
+}
+
+fn instant(data: [byte; up_to 64], start: u64) -> (result: u64) {
+    iterate i up_to 8 carrying value: u64 = 0 {
+        next value = value *% 256 +% (data[start +% i] as u64);
+    }
+    return value;
+}
+
+fn event(data: [byte; up_to 64], pos: u64, kind: byte, lo: u64, hi: u64) -> (result: bool) {
+    if data[pos] != 165 || data[pos +% 1] != 1 || data[pos +% 2] != kind || data[pos +% 3] != 8 {
+        return false;
+    }
+    iterate i up_to 12 carrying sum: u64 = 0 {
+        next sum = sum +% (data[pos +% i] as u64);
+    }
+    let at: u64 = instant(data, pos +% 4);
+    return sum % 256 == (data[pos +% 12] as u64) && at >= lo && at <= hi;
+}
+
+// Two big-endian host clock samples precede the unmodified ledger.
+// Clamp the tolerance window at the limits of u64.
+fn valid(data: [byte; up_to 64]) -> (result: bool) {
+    if data.len != 42 { return false; }
+    let first: u64 = instant(data, 0);
+    let last: u64 = instant(data, 8);
+    let lo: u64 = select(first < 5000, 0, first -% 5000);
+    let hi: u64 = select(last > 18446744073709546615, 18446744073709551615, last +% 5000);
+    return event(data, 16, 1, lo, hi) && event(data, 29, 2, lo, hi);
+}
+
+fn observable() -> (result: u64)
+    capability sample
+    effect host_read authorized_by sample
+{
+    let data: [byte; up_to 64] = host_read();
+    return select(valid(data), 1, 0);
+}
+
+fn equal(data: [byte; up_to 64], golden: [byte; up_to 64]) -> (result: bool) {
+    if data.len != golden.len { return false; }
+    iterate i over data carrying same: bool = true {
+        next same = same && data[i] == golden[i];
+    }
+    return same;
+}
+
+// Two events at 10,000 ms. Change the clock bounds without touching the
+// frames to exercise timestamp rejection independently of the checksum.
+fn mutations() -> (result: u64) {
+    let sample_bytes: [byte; 64] = [
+        0,0,0,0,0,0,39,16, 0,0,0,0,0,0,39,16,
+        165,1,1,8,0,0,0,0,0,0,39,16,230,
+        165,1,2,8,0,0,0,0,0,0,39,16,231,
+        0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+    ];
+    let corrupt: [byte; 64] = replace(sample_bytes, 41, 0);
+    let stale: [byte; 64] = replace(sample_bytes, 6, 80);
+    let future: [byte; 64] = replace(sample_bytes, 14, 1);
+    let swapped: [byte; 64] = replace(replace(sample_bytes, 18, 2), 28, 231);
+    if !valid(sample_bytes[0..42]) || valid(sample_bytes[0..41]) { return 0; }
+    if valid(corrupt[0..42]) || valid(swapped[0..42]) { return 0; }
+    if valid(stale[0..42]) || valid(future[0..42]) { return 0; }
+    return 1;
+}

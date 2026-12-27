@@ -1,0 +1,29 @@
+{
+ "schema_version": "0.1",
+ "name": "ledger_observable",
+ "cases": [
+  {
+   "id": "observable",
+   "request": {
+    "schema_version": "0.1",
+    "target": {
+     "module": "probe.ledger",
+     "function": "observable"
+    },
+    "arguments": [],
+    "step_budget": 65536
+   },
+   "expected": [
+    {
+     "integer": {
+      "value": 1,
+      "type": {
+       "bits": 64,
+       "signed": false
+      }
+     }
+    }
+   ]
+  }
+ ]
+}

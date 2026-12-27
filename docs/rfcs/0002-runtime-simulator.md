@@ -52,8 +52,8 @@ service definition (svc.service + contract)
 `tools/svc_test.py::integration_suite` executes this slice with three
 grant scenarios (valid frame, hostile frame, empty read) plus a
 clock-stamped observable service, asserting both return values and
-ledger bytes. Ledger bytes are decoded by an independent Python
-framing oracle — never by the MNCS codec under test.
+ledger bytes. The independent MNCS probe in `tests/probes/ledger.mncs`
+checks the wire bytes without importing the codec under test.
 
 ## What the driver must never do
 
@@ -71,7 +71,7 @@ framing oracle — never by the MNCS codec under test.
 
 - Tests are reproducible without the network, and every assertion is
   either toolchain-checked (`expected`/`expectation_met`) or
-  oracle-checked (Python framing decode).
+  oracle-checked by the native ledger probe.
 - Wall-clock nondeterminism is contained to the two clock-stamped
   tests, which assert plausibility windows rather than instants
   (pressure SVC-P-008).

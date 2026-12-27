@@ -62,7 +62,7 @@ operator grants.
    release, receipt).
 7. **Testing** — `tools/svc_test.py` (static/use/corpus cross-checks,
    per-module corpora on both backends with cross-backend agreement,
-   grant-driven integration with an independent Python framing oracle,
+   grant-driven integration with an independent MNCS ledger probe,
    backend-differential canary — research and portable-WASM agreement are
    asserted for the current build; the historical SVC-P-021 pin set is no
    longer part of ordinary execution.

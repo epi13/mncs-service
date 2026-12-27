@@ -49,7 +49,12 @@ ambient authority crosses it. See `docs/rfcs/0002-runtime-simulator.md`.
   separately. MNCS checks the return values for each case and for the
   observable service. The independent ledger checks still run.
 - `tools/svc_test.py` — the test harness (static checks, backend
-  runs, grant scenarios, independent framing oracle).
+  runs and grant scenarios).
+- `tests/probes/ledger.mncs` checks echo, rejection and empty ledgers
+  against exact wire bytes. For observable events the driver prefixes
+  the ledger with the two big-endian millisecond clock samples taken
+  around execution. The probe checks both frames and their timestamps
+  with a five-second tolerance. It imports no production codec.
 - `docs/` — `ARCHITECTURE.md` (as built), `LANGUAGE_PRESSURES.md`
   (20 ledger entries, SVC-P-001…020), `rfcs/`, `NEXT.md`.
 
