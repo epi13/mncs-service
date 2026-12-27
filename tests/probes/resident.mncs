@@ -1,0 +1,29 @@
+mncs 0.13;
+
+module probe.resident;
+
+use svc.store_index_protocol as protocol;
+
+fn lifecycle() -> (result: u64) {
+    if !protocol.may_start(true, false, 0) { return 1; }
+    if !protocol.may_start(false, true, 0) { return 2; }
+    if protocol.may_start(false, false, 0) { return 3; }
+    if protocol.may_start(false, true, 1) { return 4; }
+    if protocol.shutdown_decision(1, true, false) != 1 { return 5; }
+    if protocol.shutdown_decision(protocol.release(1), true, false) != 0 { return 6; }
+    if protocol.shutdown_decision(0, true, true) != 2 { return 7; }
+    if protocol.release(0) != 0 { return 8; }
+    return 0;
+}
+
+fn refusal() -> (result: u64) {
+    if protocol.admit(false, 0, 8, 1) != 1 { return 1; }
+    if protocol.admit(true, 0, 8, 0) != 3 { return 2; }
+    if protocol.admit(true, 0, 0, 1) != 2 { return 3; }
+    if protocol.admit(true, 8, 8, 1) != 2 { return 4; }
+    if protocol.admit(true, 7, 8, 1) != 0 { return 5; }
+    if protocol.freshness(9, 8) != 2 { return 6; }
+    if protocol.response_complete(9, 8, 1) { return 7; }
+    if protocol.response_complete(8, 8, 0) { return 8; }
+    return 0;
+}

@@ -41,3 +41,9 @@ fn shutdown_decision(admitted: u64, stopping: bool, stopped: bool) -> (result: u
     if stopping && admitted == 0 { return 0; }
     return 1;
 }
+
+// A stopped handle can restart until its retained session is closed.
+// Draining and ready services cannot be started a second time.
+fn may_start(constructed: bool, stopped: bool, admitted: u64) -> (result: bool) {
+    return (constructed || stopped) && admitted == 0;
+}

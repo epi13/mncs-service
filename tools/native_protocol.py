@@ -12,7 +12,7 @@ from pathlib import Path
 
 SERVICE_ROOT = Path(__file__).resolve().parents[1]
 LANGUAGE_ROOT = Path(
-    os.environ.get("MNCS_LANGUAGE_ROOT", "/home/epi13/Documents/Projects/mncs-language")
+    os.environ.get("MNCS_LANGUAGE_ROOT", SERVICE_ROOT.parent / "mncs-language")
 )
 MNCS_BIN = Path(
     os.environ.get("MNCS_BIN", str(LANGUAGE_ROOT / "target" / "debug" / "mncs"))

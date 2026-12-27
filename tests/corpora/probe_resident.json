@@ -1,0 +1,52 @@
+{
+ "schema_version": "0.1",
+ "name": "probe_resident",
+ "cases": [
+  {
+   "id": "lifecycle",
+   "request": {
+    "schema_version": "0.1",
+    "target": {
+     "module": "probe.resident",
+     "function": "lifecycle"
+    },
+    "arguments": [],
+    "step_budget": 65536
+   },
+   "expected": [
+    {
+     "integer": {
+      "value": 0,
+      "type": {
+       "bits": 64,
+       "signed": false
+      }
+     }
+    }
+   ]
+  },
+  {
+   "id": "refusal",
+   "request": {
+    "schema_version": "0.1",
+    "target": {
+     "module": "probe.resident",
+     "function": "refusal"
+    },
+    "arguments": [],
+    "step_budget": 65536
+   },
+   "expected": [
+    {
+     "integer": {
+      "value": 0,
+      "type": {
+       "bits": 64,
+       "signed": false
+      }
+     }
+    }
+   ]
+  }
+ ]
+}

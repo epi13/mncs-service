@@ -19,6 +19,19 @@ import sys
 from dataclasses import dataclass
 from typing import TextIO
 
+if __package__:
+    from .native_protocol import NativeProtocol
+else:
+    from native_protocol import NativeProtocol
+
+
+def _u64(value):
+    return {"integer": {"value": value, "type": {"bits": 64, "signed": False}}}
+
+
+def _flag(value):
+    return {"boolean": {"value": value}}
+
 
 @dataclass
 class ServiceState:
@@ -34,63 +47,54 @@ class ResidentQueryService:
             raise ValueError("max_in_flight must be positive")
         self.index = index
         self.source_authority = source_authority
-        self.protocol = protocol
+        self.protocol = NativeProtocol() if protocol is None else protocol
+        self._closed = False
         self.state = ServiceState(max_in_flight=max_in_flight)
 
     def start(self) -> None:
-        if self.state.phase not in {"constructed", "stopped"}:
+        if self._closed:
+            raise RuntimeError("service is closed")
+        phase = self.state.phase
+        if not self.protocol.call("may_start", [
+            _flag(phase == "constructed"), _flag(phase == "stopped"), _u64(self.state.in_flight),
+        ]):
             raise RuntimeError("service is already running")
         self.state.phase = "ready"
 
     def stop(self) -> None:
-        if self.state.phase == "stopped":
+        if self._closed:
             return
-        if self.protocol is not None:
-            decision = self.protocol.call(
-                "shutdown_decision",
-                [
-                    {"integer": {"value": self.state.in_flight, "type": {"bits": 64, "signed": False}}},
-                    {"boolean": {"value": True}},
-                    {"boolean": {"value": False}},
-                ],
-            )
-            if decision == 1:
-                self.state.phase = "draining"
-                raise RuntimeError("service must drain admitted requests before stop")
-            if decision == 2:
-                return
-        elif self.state.in_flight:
+        decision = self.protocol.call("shutdown_decision", [
+            _u64(self.state.in_flight), _flag(True), _flag(self.state.phase == "stopped"),
+        ])
+        if decision == 1:
             self.state.phase = "draining"
             raise RuntimeError("service must drain admitted requests before stop")
+        if decision == 2:
+            return
+        if decision != 0:
+            raise RuntimeError("invalid native shutdown decision")
         self.state.phase = "stopped"
 
     def observe_store_generation(self, generation: int) -> None:
         self.index.observe_store_generation(generation)
 
     def _admit(self, limit: int) -> None:
-        if self.protocol is not None:
-            decision = self.protocol.call(
-                "admit",
-                [
-                    {"boolean": {"value": self.state.phase == "ready"}},
-                    {"integer": {"value": self.state.in_flight, "type": {"bits": 64, "signed": False}}},
-                    {"integer": {"value": self.state.max_in_flight, "type": {"bits": 64, "signed": False}}},
-                    {"integer": {"value": limit, "type": {"bits": 64, "signed": False}}},
-                ],
-            )
-            if decision == 1:
-                raise RuntimeError("service is not ready")
-            if decision == 2:
-                raise RuntimeError("service overloaded")
-            if decision == 3:
-                raise ValueError("limit must be positive")
-        else:
-            if self.state.phase != "ready":
-                raise RuntimeError("service is not ready")
-            if limit <= 0:
-                raise ValueError("limit must be positive")
-            if self.state.in_flight >= self.state.max_in_flight:
-                raise RuntimeError("service overloaded")
+        if self._closed:
+            raise RuntimeError("service is closed")
+        # The wire contract uses zero as the invalid-limit sentinel.
+        decision = self.protocol.call("admit", [
+            _flag(self.state.phase == "ready"), _u64(self.state.in_flight),
+            _u64(self.state.max_in_flight), _u64(max(0, limit)),
+        ])
+        if decision == 1:
+            raise RuntimeError("service is not ready")
+        if decision == 2:
+            raise RuntimeError("service overloaded")
+        if decision == 3:
+            raise ValueError("limit must be positive")
+        if decision != 0:
+            raise RuntimeError("invalid native admission decision")
         self.state.in_flight += 1
 
     def query_relations(self, request: dict) -> dict:
@@ -100,28 +104,16 @@ class ResidentQueryService:
         try:
             target = bytes.fromhex(request["target_identity"])
             kind = request.get("kind")
-            result = self.index.query_relations(target=target, kind=kind)
+            selector = ({"relation_type": bytes.fromhex(request["relation_type"])}
+                        if "relation_type" in request else {})
+            result = self.index.query_relations(target=target, kind=kind, **selector)
             projected = result.as_projection()
             projected["relations"] = projected["relations"][:limit]
             projected["source_authority"] = self.source_authority
-            if self.protocol is not None:
-                freshness = self.protocol.call(
-                    "freshness",
-                    [
-                        {"integer": {"value": result.index_through_generation, "type": {"bits": 64, "signed": False}}},
-                        {"integer": {"value": result.store_generation, "type": {"bits": 64, "signed": False}}},
-                    ],
-                )
-                complete = self.protocol.call(
-                    "response_complete",
-                    [
-                        {"integer": {"value": result.index_through_generation, "type": {"bits": 64, "signed": False}}},
-                        {"integer": {"value": result.store_generation, "type": {"bits": 64, "signed": False}}},
-                        {"integer": {"value": limit, "type": {"bits": 64, "signed": False}}},
-                    ],
-                )
-                projected["freshness"] = ("complete", "stale", "future_invalid")[freshness]
-                projected["complete"] = bool(complete)
+            generations = [_u64(result.index_through_generation), _u64(result.store_generation)]
+            freshness = self.protocol.call("freshness", generations)
+            projected["freshness"] = ("complete", "stale", "future_invalid")[freshness]
+            projected["complete"] = self.protocol.call("response_complete", [*generations, _u64(limit)])
             projected["operation_identity"] = hashlib.sha256(
                 json.dumps(request, sort_keys=True, separators=(",", ":")).encode()
             ).hexdigest()
@@ -129,20 +121,19 @@ class ResidentQueryService:
             self.state.operation_count += 1
             return projected
         finally:
-            if self.protocol is not None:
-                self.state.in_flight = int(
-                    self.protocol.call(
-                        "release",
-                        [{"integer": {"value": self.state.in_flight, "type": {"bits": 64, "signed": False}}}],
-                    )
-                )
-            else:
-                self.state.in_flight -= 1
+            self.state.in_flight = self.protocol.call("release", [_u64(self.state.in_flight)])
 
     def close(self) -> None:
-        self.stop()
-        if self.protocol is not None:
+        if not self._closed:
+            self.stop()
             self.protocol.close()
+            self._closed = True
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        self.close()
 
     def handle(self, request: dict) -> dict:
         if request.get("operation") == "relations_for":
@@ -158,16 +149,15 @@ class ResidentQueryService:
 
 
 def serve_stdio(service: ResidentQueryService, stdin: TextIO = sys.stdin, stdout: TextIO = sys.stdout) -> None:
-    service.start()
-    for line in stdin:
-        if not line.strip():
-            continue
-        try:
-            request = json.loads(line)
-            response = service.handle(request)
-        except Exception as error:  # external protocol boundary
-            response = {"error": type(error).__name__, "message": str(error)}
-        stdout.write(json.dumps(response, sort_keys=True) + "\n")
-        stdout.flush()
-    if service.state.in_flight == 0:
-        service.state.phase = "stopped"
+    with service:
+        service.start()
+        for line in stdin:
+            if not line.strip():
+                continue
+            try:
+                request = json.loads(line)
+                response = service.handle(request)
+            except Exception as error:  # external protocol boundary
+                response = {"error": type(error).__name__, "message": str(error)}
+            stdout.write(json.dumps(response, sort_keys=True) + "\n")
+            stdout.flush()

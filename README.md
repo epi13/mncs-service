@@ -174,7 +174,7 @@ let s0: svc.service.Service = svc.service.assemble(cfg, c);
 
 ## Current status and limits
 
-The unit suite runs 13 modules and two probes on both backends.
+The unit suite runs 13 modules and three probes on both backends.
 Six pure examples also run on both. Framed echo and ledger
 observability run on the research backend through real grants with
 byte-exact ledgers. The historical SVC-P-021 divergence did not reproduce

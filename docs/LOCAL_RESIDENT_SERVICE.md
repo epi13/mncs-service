@@ -7,10 +7,20 @@ released. The native contract in `src/svc/store_index_protocol.mncs` owns the
 admission, freshness, response-completeness, release, and shutdown decisions.
 
 `tools/native_protocol.py` admits that contract once through `mncs-embed` and
-retains the artifact for the resident lifetime. `tools/resident_service.py`
+retains the artifact for the resident lifetime. The default constructor
+opens this native session. If admission fails, construction fails.
+Callers can still inject a protocol and transfer its ownership to Service.
+Use `with ResidentQueryService(...) as service` or call `close()` to release
+the session. `stop()` permits a later restart. A closed service cannot
+restart. The stdio adapter closes the service on EOF and on I/O errors.
+`tools/resident_service.py`
 owns only the local stdio adapter, state handles, and JSON projection. A
 network/socket adapter is intentionally not implied; networking remains a
 genuine runtime pressure.
+
+For current Store relationships, pass a nonzero 32-byte identity as a hex
+string in `relation_type`. Legacy requests can use the numeric `kind` field.
+Supplying both selectors is invalid.
 
 Every response carries:
 

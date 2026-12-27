@@ -25,6 +25,7 @@ INGEST_ROOT = WORKSPACE / "mncs-ingest"
 STORE_ROOT = WORKSPACE / "mncs-store"
 LANGUAGE_ROOT = WORKSPACE / "mncs-language"
 sys.path.insert(0, str(STORE_ROOT / "tests"))
+sys.path.insert(0, str(STORE_ROOT / "python"))
 sys.path.insert(0, str(WORKSPACE / "mncs-index" / "runner"))
 sys.path.insert(0, str(SERVICE_ROOT / "tools"))
 
@@ -38,7 +39,6 @@ from mncs_index.store_feed import (  # noqa: E402
     StoreProvenance,
     StoreRelation,
 )
-from native_protocol import NativeProtocol  # noqa: E402
 from resident_service import ResidentQueryService  # noqa: E402
 
 
@@ -277,13 +277,19 @@ def _pressure_history(record: dict) -> dict:
     }
 
 
-def _relation(engine, kind, source, target, generation, provenance, ordinal):
+SOURCE = _digest(b"commons.pressure.source/v1")
+AFFECTED_CONSUMER = _digest(b"commons.pressure.affected-consumer/v1")
+CAPABILITY = _digest(b"commons.pressure.capability/v1")
+
+
+def _relation(engine, relation_type, source, target, generation, provenance, ordinal):
     return _native_bytes(
         engine,
         "src/store/relationship.mncs",
-        "store.relationship.v1",
+        "store.relationship",
         "encode_fields",
-        [U64(kind), BYTES(source), BYTES(target), U64(generation), BYTES(provenance), U64(ordinal)],
+        [BYTES(relation_type), BYTES(source), BYTES(target), U64(generation),
+         BYTES(provenance), U64(ordinal), BYTES(bytes(32)), BYTES(bytes(32))],
     )
 
 
@@ -348,7 +354,7 @@ def _query_projection(service, target):
         {
             "operation": "relations_for",
             "target_identity": target.hex(),
-            "kind": 2,
+            "relation_type": AFFECTED_CONSUMER.hex(),
             "limit": 16,
         }
     )
@@ -364,7 +370,7 @@ def main() -> dict:
     transformation_identity = bytes.fromhex(ingest_report["transformation_identity"])
     semantic_identity = bytes.fromhex(ingest_report["semantic_identity"])
 
-    engine = RetainedEngine()
+    engine = RetainedEngine(application_source=None)
     store_directory = tempfile.TemporaryDirectory(prefix="mncs-vertical-store-")
     store_path = Path(store_directory.name) / "store"
     try:
@@ -415,11 +421,11 @@ def main() -> dict:
         )
         provenance_identity = _digest(provenance)
         relations = [
-            _relation(engine, 1, pressure_id, source_id, generation, provenance_identity, 0),
+            _relation(engine, SOURCE, pressure_id, source_id, generation, provenance_identity, 0),
             *[
                 _relation(
                     engine,
-                    2,
+                    AFFECTED_CONSUMER,
                     pressure_id,
                     consumer_ids[repository],
                     generation,
@@ -430,7 +436,7 @@ def main() -> dict:
             ],
             _relation(
                 engine,
-                3,
+                CAPABILITY,
                 pressure_id,
                 capability_id,
                 generation,
@@ -463,36 +469,30 @@ def main() -> dict:
 
         commit = load_commit(store)
         index = DerivedStoreIndex.rebuild([commit])
-        before = index.query_relations(target=consumer_id, kind=2).as_projection()
+        before = index.query_relations(target=consumer_id, relation_type=AFFECTED_CONSUMER).as_projection()
         # Rebuild only from canonical Store records after destroying the derived state.
         index.destroy()
         rebuilt = DerivedStoreIndex.rebuild([load_commit(store)])
-        rebuilt_result = rebuilt.query_relations(target=consumer_id, kind=2).as_projection()
+        rebuilt_result = rebuilt.query_relations(target=consumer_id, relation_type=AFFECTED_CONSUMER).as_projection()
         # `index` was destroyed above; compare the canonical projection captured before it.
         index_rebuild_equal = rebuilt_result["result_identity"] == before["result_identity"]
 
-        protocol = NativeProtocol()
-        service = ResidentQueryService(
+        with ResidentQueryService(
             rebuilt,
             source_authority="Commons pressure lifecycle and family semantics",
-            protocol=protocol,
-        )
-        service.start()
-        complete_query = _query_projection(service, consumer_id)
-        service.close()
+        ) as service:
+            service.start()
+            complete_query = _query_projection(service, consumer_id)
 
         # Advance Store without immediately advancing Index: the service must expose staleness.
         store.put_blob(b"generation-two-marker")
         rebuilt.observe_store_generation(store._gen)
-        stale_protocol = NativeProtocol()
-        stale_service = ResidentQueryService(
+        with ResidentQueryService(
             rebuilt,
             source_authority="Commons pressure lifecycle and family semantics",
-            protocol=stale_protocol,
-        )
-        stale_service.start()
-        stale_query = _query_projection(stale_service, consumer_id)
-        stale_service.close()
+        ) as stale_service:
+            stale_service.start()
+            stale_query = _query_projection(stale_service, consumer_id)
 
         feed_two = _feed(engine, store._gen, len(store._mapping), 0, 0, source_identity)
         store.persist_typed_commit(feed_two, [], [])
@@ -502,15 +502,12 @@ def main() -> dict:
         reopened = StorePhase2.open(store_path, engine=engine)
         restarted_generation = reopened._gen
         restarted_index = DerivedStoreIndex.rebuild([load_commit(reopened), StoreCommit(feed=StoreFeed.decode(feed_two))])
-        restart_protocol = NativeProtocol()
-        restart_service = ResidentQueryService(
+        with ResidentQueryService(
             restarted_index,
             source_authority="Commons pressure lifecycle and family semantics",
-            protocol=restart_protocol,
-        )
-        restart_service.start()
-        restart_query = _query_projection(restart_service, consumer_id)
-        restart_service.close()
+        ) as restart_service:
+            restart_service.start()
+            restart_query = _query_projection(restart_service, consumer_id)
         restarted_semantic_state_round_trip = reopened.get_blob(semantic_state_id) == semantic_state
         reopened.close()
         engine.close()
@@ -533,7 +530,7 @@ def main() -> dict:
                     "evidence_identity": history["evidence_identity"].hex(),
                     "supersession_identity": history["supersession_identity"].hex(),
                     "affected_consumer_relation_present": any(
-                        relation.kind == 2 and relation.target == consumer_id for relation in commit.relations
+                        relation.relation_type == AFFECTED_CONSUMER and relation.target == consumer_id for relation in commit.relations
                     ),
                 },
             },
@@ -556,7 +553,7 @@ def main() -> dict:
                 "post_store_generation": stale_query["store_generation"],
                 "post_store_index_through_generation": stale_query["index_through_generation"],
                 "stale_before_feed": stale_query["freshness"] == "stale" and not stale_query["complete"],
-                "complete_after_feed": rebuilt.query_relations(target=consumer_id, kind=2).complete,
+                "complete_after_feed": rebuilt.query_relations(target=consumer_id, relation_type=AFFECTED_CONSUMER).complete,
             },
             "service": {
                 "complete_query": complete_query,

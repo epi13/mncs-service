@@ -137,6 +137,15 @@
       "input_hex": ""
     },
     {
+      "group": "unit",
+      "source": "tests/probes/resident.mncs",
+      "corpus": "tests/corpora/probe_resident.json",
+      "tag": "unit-probe_resident",
+      "mode": "pure",
+      "channel": "",
+      "input_hex": ""
+    },
+    {
       "group": "integration",
       "source": "examples/minimal_service.mncs",
       "corpus": "tests/corpora/ex_minimal_service.json",

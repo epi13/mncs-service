@@ -3,6 +3,8 @@
 import sys
 from pathlib import Path
 
+import pytest
+
 SERVICE = Path(__file__).resolve().parents[1]
 INDEX_RUNNER = SERVICE.parent / "mncs-index" / "runner"
 sys.path.insert(0, str(INDEX_RUNNER))
@@ -50,7 +52,11 @@ def test_resident_query_exposes_authority_generation_and_result_identity():
     assert result["index_through_generation"] == 7
     assert result["source_authority"].startswith("Commons")
     assert len(result["result_identity"]) == 64
-    service.stop()
+    with pytest.raises(ValueError, match="legacy kind"):
+        service.query_relations({"target_identity": target.hex(), "kind": 2,
+                                 "relation_type": "01" * 32})
+    assert service.state.in_flight == 0
+    service.close()
 
 
 def test_restart_reproduces_generation_aware_result():
@@ -64,6 +70,7 @@ def test_restart_reproduces_generation_aware_result():
     second = service.handle({"operation": "relations_for", "target_identity": target.hex()})
     assert first["result_identity"] == second["result_identity"]
     assert second["index_through_generation"] == 7
+    service.close()
 
 
 def test_resident_service_reports_stale_index_without_fabricating_completeness():
@@ -75,6 +82,7 @@ def test_resident_service_reports_stale_index_without_fabricating_completeness()
     result = service.handle({"operation": "relations_for", "target_identity": target.hex()})
     assert result["freshness"] == "stale"
     assert result["complete"] is False
+    service.close()
 
 
 def test_native_protocol_drives_resident_admission_and_freshness():
@@ -93,3 +101,28 @@ def test_native_protocol_drives_resident_admission_and_freshness():
         assert result["freshness"] == "complete"
     finally:
         service.close()
+
+
+def test_default_protocol_releases_errors_and_refuses_work_during_drain():
+    _, target, commit = _fixture()
+    service = ResidentQueryService(DerivedStoreIndex.rebuild([commit]), source_authority="Commons",
+                                   max_in_flight=1)
+    with service:
+        assert isinstance(service.protocol, NativeProtocol)
+        service.start()
+        with pytest.raises(ValueError, match="positive"):
+            service.query_relations({"limit": -1})
+        with pytest.raises(ValueError):
+            service.query_relations({"target_identity": "invalid"})
+        assert service.state.in_flight == 0
+        service._admit(1)
+        with pytest.raises(RuntimeError, match="overloaded"):
+            service.query_relations({"target_identity": target.hex()})
+        with pytest.raises(RuntimeError, match="drain"):
+            service.stop()
+        assert service.state.phase == "draining"
+        service.state.in_flight = 0
+    assert service.protocol.closed
+    service.close()
+    with pytest.raises(RuntimeError, match="closed"):
+        service.start()
