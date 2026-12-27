@@ -614,3 +614,19 @@ versioned, bounded backend and case summary would allow direct native
 launch and remove the collector's dependency on pretty-print layout.
 Keep exact case values, failure reasons, backend identity and full
 on-disk evidence available. A truncated result cannot establish success.
+
+## Gen-10 experiment capture and resident integration
+
+The native driver replaces the historical svc_test.py references above.
+The compiler writes result.json before printing its duplicate. Large
+research results exceed the 4 MiB process capture limit. The runtime
+may then mark a zero exit as output exhausted. The driver requires
+an observed zero exit without timeout or stderr overflow and checks
+the full report through separate collection and verification. A
+truncated stdout stream is never parsed as evidence.
+
+The resident path still needs the typed Index relation query over Store
+commits. Index's native store_feed module supplies freshness and admission
+but the derived relation query, result identity and projection consumed
+by Service remain in runner/mncs_index/store_feed.py. Service must not
+reimplement Index or replace durable Store state with a fixture.

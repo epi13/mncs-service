@@ -21,8 +21,8 @@ composable primitives for building long-running, concurrent,
 networked services — lifecycle, bounded queues, worker pools,
 retries, framing, configuration, contracts, observability, and
 graceful shutdown — written in MNCS language (profile 0.13) as total
-bounded functions, plus a host-side driver for what the language
-cannot yet express.
+bounded functions, with a native verification driver. The resident Store/Index
+adapter still requires Python.
 
 ## What this is
 
@@ -30,7 +30,7 @@ The foundation for machine-native services: compiler services,
 distributed workers, agents, model services, storage/index servers,
 daemons, meshes. Every behavior splits into a **decision half**
 (MNCS: state machines, admission verdicts, codecs, policies) and a
-**driving half** (host: feeds bytes, collects ledgers, stamps time,
+**driving half** (native experiment runner or resident adapter: feeds bytes, collects ledgers, stamps time,
 sequences steps). The seam is the capability-grant boundary — no
 ambient authority crosses it. See `docs/rfcs/0002-runtime-simulator.md`.
 
@@ -48,7 +48,7 @@ ambient authority crosses it. See `docs/rfcs/0002-runtime-simulator.md`.
   them. The three echo corpora cover valid, bad-magic and empty input
   separately. MNCS checks the return values for each case and for the
   observable service. The independent ledger checks still run.
-- `tools/svc_test.py` — the test harness (static checks, backend
+- `tests/native/execute.mncs` — the test harness (static checks, backend
   runs and grant scenarios).
 - `tests/probes/ledger.mncs` checks echo, rejection and empty ledgers
   against exact wire bytes. For observable events the driver prefixes
@@ -58,56 +58,39 @@ ambient authority crosses it. See `docs/rfcs/0002-runtime-simulator.md`.
 - `docs/` — `ARCHITECTURE.md` (as built), `LANGUAGE_PRESSURES.md`
   (22 ledger entries, SVC-P-001…022), `rfcs/`, `NEXT.md`.
 
-## Prerequisites
+## Native verification
 
-- A built `mncs-language` binary (read-only use; this repo never
-  builds or modifies it). All suites use a profile 0.19
-  `run-app` compiler and the sibling `mncs-stdlib/library`. Default lookup:
-  `../mncs-language/target/debug/mncs`.
-- Python 3.8+ (stdlib only) for the harness.
-- `MNCS_LIBRARY_PATH` is set by the harness automatically
-  (`src/` + the language `library/`).
-
-## Build / run / test
+Use Gen-10 on PATH and run from the Service root. Set MNCS_STDLIB_ROOT
+and MNCS_TEST_ROOT to the Stdlib and Test checkouts. Set MNCS_LIBRARY_PATH
+to the Stdlib library directory for launcher admission. The experiment
+compiler also needs the Language library. Use an immutable compiler build
+and a fresh output directory. Archive a prior run before repeating.
 
 ```bash
-# everything (static + unit on both backends + integration)
-python3 tools/svc_test.py
-
-# Native static checks from the repository root
-../mncs-language/target/release/mncs run-app applications/inventory.json \
-  --grant-structured records --grant-fs library=src/svc \
-  --grant-fs examples=examples --grant-fs probes=tests/probes \
-  --grant-fs corpora=tests/corpora --step-budget 120000000
-
-# subsets
-python3 tools/svc_test.py --suite static
-python3 tools/svc_test.py --suite unit --backend research
-python3 tools/svc_test.py --suite integration
-
-# explicit binary / library locations
-python3 tools/svc_test.py --mncs-bin /path/to/mncs --lang-lib /path/to/mncs-language/library
-
-# run against a private compiler copy for a stable differential run (the
-# suite logs path/sha256/mtime on every invocation)
-cp ../mncs-language/target/debug/mncs target/mncs-pin-local
-MNCS_BIN=$PWD/target/mncs-pin-local python3 tools/svc_test.py
-
-# inspect one module directly
-MNCS_LIBRARY_PATH=src:../mncs-language/library \
-  ../mncs-language/target/debug/mncs source-study src/svc/queue.mncs --node-id local
-
-# machine-readable contract of a module
-MNCS_LIBRARY_PATH=src:../mncs-language/library \
-  ../mncs-language/target/debug/mncs abi src/svc/contract.mncs
+set -e
+export MNCS_LIBRARY_PATH="$MNCS_STDLIB_ROOT/library"
+compiler=$(realpath "$(command -v mncs-gen10)")
+mkdir -p target
+mkdir target/svc-test
+sha256sum "$compiler" > target/compiler.sha256
+bin/mncs-service inventory
+bin/mncs-service resident
+bin/mncs-service execute --grant-process "executor=$compiler" -- "$compiler" "$PWD/src:$MNCS_LANGUAGE_ROOT/library" all both
+sha256sum --check target/compiler.sha256
+bin/mncs-service collect all both target/svc-test/results.json
+bin/mncs-service results target/svc-test/results.json all both
 ```
+
+Use the same selectors for execution, collection and verification.
+Suites are `all`, `unit` and `integration`. Backends are `both`,
+`research` and `wasm`. The execution receipt alone does not establish
+case correctness. The collector and results checker are required.
 
 The inventory application checks module names, local imports, reserved
 bindings, corpus targets, unique case IDs and step budgets. It scans
 single-line declaration heads in up to 64 source files (32 KiB each,
 1024 bytes per line, 128 functions and imports each). Each directory
-can have 256 entries and each corpus can have 64 cases. Use the grants
-above so the discovered corpus names resolve under `tests/corpora/`.
+can have 256 entries and each corpus can have 64 cases. The launcher supplies directory grants so the discovered corpus names resolve under `tests/corpora/`.
 
 The native planner expands `tests/suite.json` into an ordered schedule.
 Pure tasks run once per selected backend. Echo and clock tasks always run
@@ -116,8 +99,7 @@ The planner rejects duplicate corpus entries and unpaired ledger reads.
 To inspect the complete schedule, run this from the repository root.
 
 ```bash
-../mncs-language/target/release/mncs run-app applications/plan.json \
-  --grant-structured records --step-budget 60000000 -- all both plan.json
+bin/mncs-service plan all both target/plan.json
 ```
 
 Run artifacts land in `target/svc-test/` (git-ignored): per-run
@@ -138,8 +120,7 @@ check schedule coverage, supply the same suite and backend selections.
 Omitting both selectors checks only the reports present in the batch.
 
 ```bash
-../mncs-language/target/release/mncs run-app applications/results.json \
-  --grant-structured records --step-budget 60000000 -- target/svc-test/results.json all both
+bin/mncs-service results target/svc-test/results.json all both
 ```
 
 ## Defining a service

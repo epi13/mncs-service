@@ -1,0 +1,48 @@
+mncs 0.19;
+module svc.resident;
+use svc.store_index_protocol as protocol;
+
+// Phases 0 constructed, 1 ready, 2 draining, 3 stopped, 4 closed.
+// The caller retains the Index handle and supplies its generation snapshot.
+record Resident { phase: u64, active: u64, capacity: u64, completed: u64 }
+record Transition { state: Resident, code: u64 }
+record Reply { state: Resident, freshness: u64, complete: bool, accepted: bool }
+
+fn initial(capacity: u64) -> (result: Resident) {
+    return Resident { phase: 0, active: 0, capacity: capacity, completed: 0 };
+}
+
+fn start(s: Resident) -> (result: Transition) {
+    if s.capacity == 0 || !protocol.may_start(s.phase == 0, s.phase == 3, s.active) {
+        return Transition { state: s, code: 1 };
+    }
+    return Transition { state: Resident { ..s, phase: 1 }, code: 0 };
+}
+
+fn admit(s: Resident, limit: u64) -> (result: Transition) {
+    let decision: u64 = protocol.admit(s.phase == 1, s.active, s.capacity, limit);
+    if decision != 0 { return Transition { state: s, code: decision }; }
+    return Transition { state: Resident { ..s, active: s.active + 1 }, code: 0 };
+}
+
+// Release errors as well as successful requests. Only a delivered response
+// advances the operation count. Refuse an unmatched completion or overflow.
+fn finish(s: Resident, delivered: bool, indexed: u64, generation: u64, limit: u64) -> (result: Reply) {
+    let refused: Reply = Reply { state: s, freshness: 2, complete: false, accepted: false };
+    if s.active == 0 || (s.phase != 1 && s.phase != 2) { return refused; }
+    let released: Resident = Resident { ..s, active: protocol.release(s.active) };
+    if !delivered || limit == 0 || s.completed == 18446744073709551615 {
+        return Reply { ..refused, state: released };
+    }
+    return Reply { state: Resident { ..released, completed: released.completed + 1 },
+        freshness: protocol.freshness(indexed, generation),
+        complete: protocol.response_complete(indexed, generation, limit), accepted: true };
+}
+
+fn stop(s: Resident, close: bool) -> (result: Transition) {
+    if s.phase == 4 { return Transition { state: s, code: 0 }; }
+    let decision: u64 = protocol.shutdown_decision(s.active, true, s.phase == 3);
+    if decision == 1 { return Transition { state: Resident { ..s, phase: 2 }, code: 1 }; }
+    let terminal: u64 = select(close, 4, 3);
+    return Transition { state: Resident { ..s, phase: terminal }, code: 0 };
+}

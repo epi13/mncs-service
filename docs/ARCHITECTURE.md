@@ -1,8 +1,8 @@
 # Architecture (as built)
 
 `mncs-service` is a machine-native service framework in MNCS source
-(profile 0.13), plus a host-side driver that sequences what the
-language cannot yet express. Small composable primitives, no monolith:
+(profile 0.13), with native experiment execution and a retained Python
+Store/Index adapter. Small composable primitives, no monolith:
 each module owns one decision domain as total bounded functions over
 explicit state values.
 
@@ -15,8 +15,7 @@ Every behavior has two halves (RFC 0002):
   current portable-WASM observations are checked by the same corpora. The
   historical SVC-P-021 pins were retired after a clean current-build
   differential recheck.
-- **Driving half (host, `tools/svc_test.py`).** The event loop the
-  language lacks: feeds request bytes via `--grant-read`, collects
+- **Driving half (MNCS, `tests/native/execute.mncs`).** The runner feeds request bytes via `--grant-read`, collects
   ledger bytes via `--grant-write`, stamps time via `--grant-time`,
   sequences steps. Deliberately dumb — it never decides.
 
@@ -61,7 +60,7 @@ operator grants.
    state machine: signal, close admission, notify, drain, deadline,
    release, receipt).
 7. **Testing** — `applications/inventory.json` checks sources and corpora.
-   `tools/svc_test.py` runs the unit corpora and backend canary on
+   `tests/native/execute.mncs` runs the unit corpora and backend canary on
    research and portable WASM. The native ledger probe checks granted
    integration runs. `applications/results.json` verifies all reports
    against corpus expectations. The historical SVC-P-021 pins are retired.

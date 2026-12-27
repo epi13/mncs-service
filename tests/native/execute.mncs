@@ -1,0 +1,142 @@
+mncs 0.19;
+module tests.native.execute;
+use tests.native.plan as plans;
+use mncs.std.process.v1 as proc;
+use mncs.std.application.v1 as app;
+use mncs.std.byte_writer.v1 as out;
+
+fn join(a: [byte; up_to 1024], b: [byte; up_to 1024]) -> (result: [byte; up_to 1024]) {
+    return out.finish(out.append(out.append(out.open(), a), b));
+}
+
+fn digit(c: byte) -> (result: u64) {
+    if c >= 48 && c <= 57 { return (c as u64) - 48; }
+    if c >= 97 && c <= 102 { return (c as u64) - 87; }
+    if c >= 65 && c <= 70 { return (c as u64) - 55; }
+    return 16;
+}
+
+fn channel_ok(name: [byte; up_to 64]) -> (result: bool) {
+    if name.len == 0 || name.len > 52 { return false; }
+    iterate i over name carrying good: bool = true {
+        let c: byte = name[i];
+        next good = good && ((c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 45 || c == 95);
+    }
+    return good;
+}
+
+fn word(n: u64) -> (result: [byte; 8]) {
+    iterate i up_to 8 carrying buf: [byte; 8] = [0; 8] {
+        next buf = replace(buf, 7 - i, ((n >> (8 * i)) & 255) as byte);
+    }
+    return buf;
+}
+
+fn invoke(context: ApplicationContext, args: [[byte; up_to 1024]; up_to 256]) -> (result: bool)
+    capability executor
+    effect process_run authorized_by executor
+{
+    let env: proc.EnvironmentEntry = proc.EnvironmentEntry { key: [77,78,67,83,95,76,73,66,82,65,82,89,95,80,65,84,72], value: context.argv[1] };
+    let limits: ProcessResourceEnvelope = ProcessResourceEnvelope {
+        memory_high_bytes: 0, memory_max_bytes: 0, swap_max_bytes: 0, has_swap_max: false, process_max: 0
+    };
+    let request: ProcessRequest = ProcessRequest {
+        program: context.argv[0], current_dir: context.current_dir, argv: args, argv_count: args.len,
+        environment: [env], environment_count: 1, resources: limits,
+        stdin: [], stdin_chunks: [], stdin_chunk_count: 0,
+        stdout_limit: 4194304, stderr_limit: 4096, deadline_ms: 180000
+    };
+    let r: ProcessCapture = process_run(request);
+    // experiment writes its full report before duplicating it on stdout.
+    // Gen-10 marks large copies OutputExhausted even on clean exit.
+    // Require zero exit and verify the files independently in collect/results.
+    return r.has_exit_code && r.exit_code == 0 && (r.success || r.stdout_truncated) && !r.timed_out && !r.stderr_truncated;
+}
+
+fn run(context: ApplicationContext, step: plans.Step, i: u64) -> (result: bool)
+    capability executor
+    capability output
+    capability ticker
+    effect process_run authorized_by executor
+    effect fs_list authorized_by output
+    effect fs_read authorized_by output
+    effect fs_write authorized_by output
+    effect clock_read authorized_by ticker
+{
+    let t: plans.Task = step.task;
+    let path: [byte; up_to 1024] = out.finish(out.put_u64(out.append(out.open(), [116,97,114,103,101,116,47,115,118,99,45,116,101,115,116,47,114,101,112,111,114,116,115,47]), i));
+    let source: [byte; up_to 1024] = join(join(context.current_dir, [47]), t.source);
+    let corpus: [byte; up_to 1024] = join(join(context.current_dir, [47]), t.corpus);
+    if source.len == 0 || corpus.len == 0 { return false; }
+    if t.mode == [112,117,114,101] {
+        return invoke(context, [[101,120,112,101,114,105,109,101,110,116], [114,117,110], source, [45,45,98,97,99,107,101,110,100], step.backend, [45,45,99,111,114,112,117,115], corpus, [45,45,111,117,116,112,117,116,45,100,105,114], path]);
+    }
+    if !channel_ok(t.channel) { return false; }
+    let empty: [byte; up_to 64] = [];
+    let file: [byte; up_to 1024] = join(t.channel, [46,98,105,110]);
+    let ledger: [byte; up_to 1024] = join([116,97,114,103,101,116,47,115,118,99,45,116,101,115,116,47], file);
+    if t.mode == [114,101,97,100] {
+        return invoke(context, [[101,120,112,101,114,105,109,101,110,116], [114,117,110], source, [45,45,98,97,99,107,101,110,100], step.backend, [45,45,99,111,114,112,117,115], corpus, [45,45,111,117,116,112,117,116,45,100,105,114], path, [45,45,103,114,97,110,116,45,114,101,97,100], join([115,97,109,112,108,101,61], ledger)]);
+    }
+    if t.mode == [101,99,104,111] {
+        if t.input_hex.len % 2 != 0 { return false; }
+        iterate j over t.input_hex[0..t.input_hex.len / 2] carrying data: [byte; 64] = [0; 64] {
+            let high: u64 = digit(t.input_hex[j * 2]);
+            let low: u64 = digit(t.input_hex[j * 2 + 1]);
+            if high == 16 || low == 16 { return false; }
+            next data = replace(data, j, (high * 16 + low) as byte);
+        }
+        let input: [byte; up_to 1024] = join(t.channel, [45,114,101,113,117,101,115,116,46,98,105,110]);
+        let req: u64 = fs_create_file(input[0..input.len], data[0..t.input_hex.len / 2]);
+        let resp: u64 = fs_create_file(file[0..file.len], empty);
+        return invoke(context, [[101,120,112,101,114,105,109,101,110,116], [114,117,110], source, [45,45,98,97,99,107,101,110,100], step.backend, [45,45,99,111,114,112,117,115], corpus, [45,45,111,117,116,112,117,116,45,100,105,114], path, [45,45,103,114,97,110,116,45,114,101,97,100], join([114,101,113,95,114,101,97,100,101,114,61,116,97,114,103,101,116,47,115,118,99,45,116,101,115,116,47], input),
+            [45,45,103,114,97,110,116,45,119,114,105,116,101], join([114,101,115,112,95,119,114,105,116,101,114,61], ledger)]);
+    }
+    if t.mode != [99,108,111,99,107] { return false; }
+    let raw: [byte; up_to 1024] = join(t.channel, [45,114,97,119,46,98,105,110]);
+    let slot: u64 = fs_create_file(raw[0..raw.len], empty);
+    let start: u64 = clock_read();
+    let ok: bool = invoke(context, [[101,120,112,101,114,105,109,101,110,116], [114,117,110], source, [45,45,98,97,99,107,101,110,100], step.backend, [45,45,99,111,114,112,117,115], corpus, [45,45,111,117,116,112,117,116,45,100,105,114], path, [45,45,103,114,97,110,116,45,116,105,109,101], [116,105,99,107,101,114], [45,45,103,114,97,110,116,45,119,114,105,116,101], join([108,101,100,103,101,114,61,116,97,114,103,101,116,47,115,118,99,45,116,101,115,116,47], raw)]);
+    let end: u64 = clock_read();
+    if !ok { return false; }
+    // The child added reports. Resolve the ledger again after the directory changed.
+    let count: u64 = fs_list_count();
+    iterate k up_to 1024 carrying missing: bool = true {
+        if k < count {
+            let name: [byte; up_to 64] = fs_entry_name_at(k);
+            if plans.equal(name, raw) {
+                if fs_entry_size_at(k) != 26 { return false; }
+                let events: [byte; up_to 64] = fs_read_bytes_at(k, 0, 26);
+                if events.len != 26 { return false; }
+                let buf: [byte; up_to 1024] = join(join(word(start), word(end)), events);
+                let written: u64 = fs_create_file(file[0..file.len], buf[0..42]);
+                return true;
+            }
+        }
+        next missing = missing;
+    }
+    return false;
+}
+
+fn main(context: ApplicationContext) -> (result: ApplicationExit)
+    capability records
+    capability executor
+    capability output
+    capability ticker
+    effect structured_read authorized_by records
+    effect process_run authorized_by executor
+    effect fs_list authorized_by output
+    effect fs_read authorized_by output
+    effect fs_write authorized_by output
+    effect clock_read authorized_by ticker
+{
+    if context.argv_count != 4 { return app.failure([99,111,109,112,105,108,101,114,32,108,105,98,114,97,114,105,101,115,32,115,117,105,116,101,32,98,97,99,107,101,110,100], 2); }
+    if fs_list_count() != 0 { return app.failure([101,120,112,101,99,116,101,100,32,101,109,112,116,121,32,111,117,116,112,117,116,32,100,105,114,101,99,116,111,114,121], 2); }
+    let plan: plans.Plan = plans.schedule(context.argv[2], context.argv[3]);
+    if plan.steps.len == 0 { return app.failure([101,109,112,116,121,32,115,99,104,101,100,117,108,101], 2); }
+    iterate i over plan.steps carrying complete: bool = true {
+        if !run(context, plan.steps[i], i) { return app.failure(plan.steps[i].task.corpus, 1); }
+        next complete = complete;
+    }
+    return app.success([101,120,112,101,114,105,109,101,110,116,115,32,99,111,109,112,108,101,116,101]);
+}

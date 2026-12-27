@@ -4,7 +4,7 @@ This module owns transport and residency only. The typed Store records and
 derived Index projection are supplied by callers; Commons remains the source
 authority for pressure lifecycle and family meaning. The MNCS contract in
 ``src/svc/store_index_protocol.mncs`` is the semantic admission/freshness
-contract exercised by ``tools/svc_test.py``.
+contract exercised by ``tests/native/execute.mncs``.
 
 The stdio loop is an explicit local adapter, not a hidden network daemon:
 one process keeps the open Store/Index state, admits bounded requests, and

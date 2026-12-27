@@ -4,6 +4,9 @@
   "status": "native_contract_with_retained_protocol_and_resident_host_transport",
   "canonical_entrypoint": "local stdio ResidentQueryService over Store/Index handles and retained protocol artifact",
   "native_sources": {
+    "resident_state_transitions": "native/svc/resident.mncs",
+    "experiment_execution": "tests/native/execute.mncs",
+    "verification_launcher": "bin/mncs-service",
     "store_index_request_admission_freshness_shutdown": "src/svc/store_index_protocol.mncs",
     "retained_protocol_adapter": "tools/native_protocol.py",
     "existing_service_lifecycle_and_failure_contracts": "src/svc/*.mncs"
@@ -13,5 +16,5 @@
     {"path": "tools/native_protocol.py", "role": "retained artifact admission and native lifecycle/admission/freshness calls", "canonical": false},
     {"path": "network/socket adapters", "role": "not implemented; networking remains a genuine runtime pressure", "canonical": false}
   ],
-  "next_migration_slice": "make retained protocol admission the default construction path and add a platform adapter for Unix-socket serving without moving transport semantics into MNCS"
+  "next_migration_slice": "Connect the native resident transitions to a native Index relation query and Store feed, preserving restart, typed filter and projection behavior."
 }

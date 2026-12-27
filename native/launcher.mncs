@@ -1,0 +1,15 @@
+mncs 0.19;
+module mncs.service.launcher;
+use mncs.std.application.v1 as app;
+
+fn main(context: ApplicationContext) -> (result: ApplicationExit) {
+    if context.argv_count == 1 {
+        if context.argv[0] == [101,120,101,99,117,116,101] { return app.success([101,120,101,99,117,116,101]); }
+        if context.argv[0] == [114,101,115,105,100,101,110,116] { return app.success([114,101,115,105,100,101,110,116]); }
+        if context.argv[0] == [105,110,118,101,110,116,111,114,121] { return app.success([105,110,118,101,110,116,111,114,121]); }
+        if context.argv[0] == [112,108,97,110] { return app.success([112,108,97,110]); }
+        if context.argv[0] == [99,111,108,108,101,99,116] { return app.success([99,111,108,108,101,99,116]); }
+        if context.argv[0] == [114,101,115,117,108,116,115] { return app.success([114,101,115,117,108,116,115]); }
+    }
+    return app.failure([101,120,112,101,99,116,101,100,32,114,101,115,105,100,101,110,116,44,32,105,110,118,101,110,116,111,114,121,44,32,112,108,97,110,44,32,101,120,101,99,117,116,101,44,32,99,111,108,108,101,99,116,32,111,114,32,114,101,115,117,108,116,115,10], 2);
+}

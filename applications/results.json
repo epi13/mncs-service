@@ -5,7 +5,7 @@
   "module": "tests.native.results",
   "entry_function": "main",
   "profile": "0.19",
-  "libraries": ["..", "../../mncs-stdlib/library"],
+  "libraries": [".."],
   "environment_keys": [],
   "required_capabilities": ["records"]
 }

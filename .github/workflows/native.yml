@@ -1,0 +1,72 @@
+name: Native Service
+on:
+  push:
+    branches: [main, 'native/phase1-service-*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      MNCS_NATIVE_APPLICATION_CACHE_DIR: ${{ github.workspace }}/compiler-cache
+      MNCS_TEST_ROOT: ${{ github.workspace }}/mncs-test
+      MNCS_STDLIB_ROOT: ${{ github.workspace }}/mncs-stdlib
+      MNCS_LIBRARY_PATH: ${{ github.workspace }}/mncs-stdlib/library
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: service
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: epi13/mncs-test
+          ref: 312bb983067d60b160424fe5397e9a53b917dad5
+          path: mncs-test
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: epi13/mncs-stdlib
+          ref: 90eaa0c5a94355ab7f3ecaf46c0f93c79d62e4b0
+          path: mncs-stdlib
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: epi13/mncs-language
+          ref: 3ddafb425daafc7ac5062588414425116f8e3b76
+          path: mncs-language
+          persist-credentials: false
+      # Last archived compiler workspace before the Language source split.
+      - uses: actions/checkout@v4
+        with:
+          repository: epi13/mncs-language
+          ref: f06513c35583ab74258b360ca4a903d9b487f14f
+          path: bootstrap
+          persist-credentials: false
+      - name: Bootstrap the pinned compiler
+        working-directory: bootstrap
+        run: |
+          cargo build --locked --release -p mncs-cli
+          ln -s mncs target/release/mncs-gen10
+          echo "$PWD/target/release" >> "$GITHUB_PATH"
+      - name: Check inventory and resident transitions
+        working-directory: service
+        run: |
+          bin/mncs-service inventory
+          bin/mncs-service resident
+      - name: Execute and verify the full schedule
+        working-directory: service
+        run: |
+          mkdir -p target
+          mkdir target/svc-test
+          compiler="$GITHUB_WORKSPACE/bootstrap/target/release/mncs"
+          sha256sum "$compiler" > "$RUNNER_TEMP/compiler.sha256"
+          bin/mncs-service execute --grant-process "executor=$compiler" -- "$compiler" "$PWD/src:$GITHUB_WORKSPACE/mncs-language/library" all both
+          sha256sum --check "$RUNNER_TEMP/compiler.sha256"
+          bin/mncs-service collect all both target/svc-test/results.json
+          bin/mncs-service results target/svc-test/results.json all both

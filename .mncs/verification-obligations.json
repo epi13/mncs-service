@@ -11,7 +11,7 @@
       "lifecycle": "permanent",
       "scope": "family",
       "subjects": ["mncs.service.resident-query/1"],
-      "invalidation_dependencies": ["src/svc/store_index_protocol.mncs", "tools/resident_service.py"],
+      "invalidation_dependencies": ["src/svc/store_index_protocol.mncs", "native/svc/resident.mncs", "tools/resident_service.py"],
       "executor": {"provider": "mncs-service", "kind": "native_first_class_test", "entrypoint": "tests/test_resident_service.py"},
       "evidence_identity": {"subject_fields": ["operation_identity"], "definition_fields": ["admission_policy_identity"], "execution_fields": ["response_identity"]}
     },

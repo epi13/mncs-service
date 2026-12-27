@@ -1,0 +1,44 @@
+mncs 0.19;
+module tests.native.resident;
+use mncs.test.assertions;
+use mncs.test.suite;
+use svc.resident as service;
+
+test admission_and_errors() -> (result: TestResult) {
+    let ready: service.Resident = service.start(service.initial(1)).state;
+    let busy: service.Resident = service.admit(ready, 32).state;
+    let failed: service.Reply = service.finish(busy, false, 7, 7, 32);
+    let ok: bool = service.start(service.initial(0)).code == 1 &&
+        service.start(ready).code == 1 && service.admit(ready, 0).code == 3 &&
+        service.admit(busy, 1).code == 2 && !failed.accepted &&
+        failed.state.active == 0 && failed.state.completed == 0 &&
+        !service.finish(ready, true, 7, 7, 1).accepted;
+    return from_assertion(equals_bool(true, ok, 1001));
+}
+
+test drain_restart_close() -> (result: TestResult) {
+    let ready: service.Resident = service.start(service.initial(2)).state;
+    let busy: service.Resident = service.admit(ready, 1).state;
+    let drain: service.Transition = service.stop(busy, true);
+    let reply: service.Reply = service.finish(drain.state, true, 7, 7, 1);
+    let stopped: service.Resident = service.stop(reply.state, false).state;
+    let again: service.Transition = service.start(stopped);
+    let closed: service.Resident = service.stop(again.state, true).state;
+    let ok: bool = drain.code == 1 && drain.state.phase == 2 &&
+        service.admit(drain.state, 1).code == 1 && reply.accepted && reply.complete &&
+        reply.freshness == 0 && stopped.phase == 3 && again.code == 0 &&
+        again.state.completed == 1 && closed.phase == 4 &&
+        service.start(closed).code == 1 && service.stop(closed, false).state.phase == 4;
+    return from_assertion(equals_bool(true, ok, 1002));
+}
+
+test generation_mismatch() -> (result: TestResult) {
+    let ready: service.Resident = service.start(service.initial(2)).state;
+    let busy: service.Resident = service.admit(service.admit(ready, 1).state, 1).state;
+    let stale: service.Reply = service.finish(busy, true, 6, 7, 1);
+    let future: service.Reply = service.finish(stale.state, true, 8, 7, 1);
+    let ok: bool = stale.freshness == 1 && !stale.complete && stale.state.active == 1 &&
+        future.freshness == 2 && !future.complete && future.state.active == 0 &&
+        future.state.completed == 2;
+    return from_assertion(equals_bool(true, ok, 1003));
+}
