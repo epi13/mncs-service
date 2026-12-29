@@ -30,6 +30,7 @@ target/svc-test/ (git-ignored).
 import argparse
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -47,15 +48,18 @@ class Ctx:
         self.report_count = 0
         self.passes = 0
         self.selection = [args.suite, args.backend]
+        local = os.path.join(REPO, "target", "mncs-gen10-d3a650d")
         self.mncs_bin = (
             args.mncs_bin
             or os.environ.get("MNCS_BIN")
+            or (local if os.access(local, os.X_OK) else None)
+            or shutil.which("mncs-gen10")
             or os.path.join(REPO, "..", "mncs-language", "target", "debug", "mncs")
         )
         self.lang_lib = (
             args.lang_lib
             or os.environ.get("MNCS_LIBRARY_PATH", "").split(":")[-1]
-            or os.path.join(REPO, "..", "mncs-language", "library")
+            or os.path.join(REPO, "..", "mncs-stdlib", "library")
         )
         self.env = dict(os.environ)
         self.env["MNCS_LIBRARY_PATH"] = SRC + ":" + self.lang_lib

@@ -1,4 +1,4 @@
-mncs 0.13;
+mncs 0.19;
 
 // svc.observe — machine-readable observability foundations.
 //
@@ -85,15 +85,10 @@ fn tally_retried(o: Obs) -> (result: Obs) {
 // HEALTHY: everything else that admits work and has headroom.
 fn health_of(life: svc.lifecycle.Svc, depth: u64, cap: u64) -> (result: Health) {
     return match life.phase {
-        CONSTRUCTED => Health.DEGRADED,
-        CONFIGURED => Health.DEGRADED,
-        STARTING => Health.DEGRADED,
         READY => select(depth >= cap, Health.DEGRADED, Health.HEALTHY),
-        DEGRADED => Health.DEGRADED,
-        DRAINING => Health.DEGRADED,
-        STOPPING => Health.DEGRADED,
         STOPPED => Health.DOWN,
         FAILED => Health.DOWN,
+        _ => Health.DEGRADED,
     };
 }
 
@@ -103,8 +98,7 @@ fn health_of(life: svc.lifecycle.Svc, depth: u64, cap: u64) -> (result: Health) 
 fn ready_for_traffic(h: Health) -> (result: bool) {
     return match h {
         HEALTHY => true,
-        DEGRADED => false,
-        DOWN => false,
+        _ => false,
     };
 }
 

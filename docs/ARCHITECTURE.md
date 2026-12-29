@@ -1,7 +1,7 @@
 # Architecture (as built)
 
 `mncs-service` is a machine-native service framework in MNCS source
-(profile 0.13), plus a host-side driver that sequences what the
+(profiles 0.13 and 0.19), plus a host-side driver that sequences what the
 language cannot yet express. Small composable primitives, no monolith:
 each module owns one decision domain as total bounded functions over
 explicit state values.
@@ -11,7 +11,8 @@ explicit state values.
 Every behavior has two halves (RFC 0002):
 
 - **Decision half (MNCS, `src/svc/`).** Pure state transitions with
-  explicit acceptance verdicts. Compiles under `mncs 0.13`; research and
+  explicit acceptance verdicts. Lifecycle, errors and observation use Gen-10
+  profile 0.19 finite defaults. The other kernels retain 0.13. Research and
   current portable-WASM observations are checked by the same corpora. The
   historical SVC-P-021 pins were retired after a clean current-build
   differential recheck.
@@ -26,7 +27,7 @@ operator grants.
 
 ## Layers and modules
 
-1. **Lifecycle** — `svc.lifecycle`: 8 phases
+1. **Lifecycle** — `svc.lifecycle`: 9 phases
    (CONSTRUCTED→CONFIGURED→STARTING→READY⇄DEGRADED→DRAINING→STOPPING→STOPPED,
    plus FAILED), every edge an explicit `Transition{state, accepted}`.
    Invalid edges reject, never trap. FAILED/STOPPED restart into a new

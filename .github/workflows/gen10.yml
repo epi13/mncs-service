@@ -1,0 +1,50 @@
+name: Gen-10 Service
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      CARGO_PROFILE_RELEASE_LTO: "false"
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: "1"
+      MNCS_LIBRARY_PATH: ${{ github.workspace }}/mncs-stdlib/library
+      MNCS_NATIVE_APPLICATION_CACHE_DIR: ${{ github.workspace }}/compiler-cache
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: mncs-service
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: epi13/mncs-compiler
+          ref: d3a650d37b3f3d7cbcafec896878ccdfe1c628d5
+          path: compiler
+          sparse-checkout: bootstrap/gen10
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: epi13/mncs-language
+          ref: f06513c35583ab74258b360ca4a903d9b487f14f
+          path: bootstrap
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: epi13/mncs-stdlib
+          ref: 6006ca2dd34b58bb40a0d4ee2b78bc23cc71addc
+          path: mncs-stdlib
+          sparse-checkout: library
+          persist-credentials: false
+      - name: Build the pinned Gen-10 CLI
+        working-directory: bootstrap
+        run: |
+          bash ../compiler/bootstrap/gen10/apply-unix.sh
+          cargo build --locked --release -p mncs-cli --bin mncs
+      - name: Check inventory, both backends and integration
+        working-directory: mncs-service
+        run: python3 tools/svc_test.py --mncs-bin "$GITHUB_WORKSPACE/bootstrap/target/release/mncs"

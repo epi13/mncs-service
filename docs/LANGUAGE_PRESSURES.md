@@ -7,7 +7,7 @@ service component, the intended design, the observed compiler/runtime
 behavior, a minimal reproducer (in-repo unless noted), the workaround
 used, and the desired capability.
 
-## Current Profile 0.18 reconciliation (2026-09-20)
+## Gen-10 profile 0.19 reconciliation (2026-12-29)
 
 The historical `SVC-P-*` entries below remain reproducers and evidence, not a
 second current family ledger. The first resident Store/Index service slice now
@@ -23,6 +23,7 @@ Current classifications are authoritative in `native-userland-audit.json`:
 | --- | --- | --- |
 | SVC-P-001 | partially resolved | task/channel state-machine semantics exist; runtime scheduling/concurrency remains external |
 | SVC-P-002 | still real | the first local stdio adapter does not provide socket/network effects |
+| SVC-P-007 | resolved | Profile 0.19 finite defaults in lifecycle, errors and observation on Gen-10 d3a650d |
 | SVC-P-009 | partially resolved | the bounded Store/Index protocol is native and retained; transport remains host-side |
 | SVC-P-010 | still real | the first protocol is flat/bounded; generic recursive values remain absent |
 | SVC-P-014 | partially resolved | bounded effects exist, but grant realization is still an external boundary |
@@ -30,12 +31,9 @@ Current classifications are authoritative in `native-userland-audit.json`:
 | SVC-P-021 | resolved | clean current-build differential agrees across all former cases; historical pins were retired and the canary remains |
 | SVC-P-022 | worked around | native collector reads bounded windows of compiler output |
 
-No blanket profile declaration was raised to 0.18: the new protocol itself
-uses Profile 0.13 semantics, while 0.18 is the family compatibility ceiling.
-The current workspace language source head is
-`efa76ca47a5a65accf847230dedd6974ef40e39e`; older compiler/profile pins in
-the historical rows remain evidence labels rather than current capability
-claims.
+The three modules using finite defaults require Gen-10 `d3a650d` or
+a compatible build. The retained Store/Index protocol uses profile 0.13.
+The historical findings below describe the original reproductions.
 
 Conventions:
 
@@ -59,7 +57,7 @@ Conventions:
 | SVC-P-004 | Counted-iteration ceiling (32) and 2-level nesting bound pool/queue scans | async/tasking | P1 | worked-around |
 | SVC-P-005 | Acyclic calls: retry loops cannot live in-language | control flow | P1 | worked-around |
 | SVC-P-006 | Immutable values only: no ownership transfer for queue payloads | ownership | P1 | worked-around |
-| SVC-P-007 | Finite match has no wildcard: exhaustive arms only | pattern matching | P2 | worked-around |
+| SVC-P-007 | Finite match defaults | pattern matching | P2 | resolved on Gen-10 |
 | SVC-P-008 | No virtual clock: `clock_read` is wall time behind a grant flag | testing | P1 | worked-around |
 | SVC-P-009 | Single untyped host_read/host_write stream per capability | platform APIs | P1 | worked-around |
 | SVC-P-010 | No recursive types: causal error chains truncated | type system | P1 | worked-around |
@@ -230,30 +228,21 @@ Conventions:
   counts per case pinned in run artifacts.
 - **Priority:** P1. **Status:** worked-around.
 
-## SVC-P-007 — Finite match has no wildcard
+## SVC-P-007 — Finite match defaults
 
-- **Affected component:** `src/svc/lifecycle.mncs` (9-arm matches),
-  `src/svc/errors.mncs`, `src/svc/observe.mncs`.
-- **Intended design:** total matching with a checked catch-all for
-  "all other phases behave identically" (e.g. nine arms where seven
-  return the same verdict).
-- **Observed behavior:** a bare `_` on a finite/enum subject is a
-  *variant pattern* (a type may declare a variant literally named `_`),
-  so catch-alls are rejected (`MNE138`/`MNE140`); integer subjects do
-  get `MNE140`-checked `_` defaults. Every lifecycle transition spells
-  all nine arms.
-- **Reproducer:** the first lifecycle probe failed with `MNE138,
-  MNE140` on an `is_ready` wildcard; expanding to nine arms fixed it
-  (development history, 2026-09-11).
-- **Workaround used:** fully expanded matches everywhere (~9 arms × 12
-  transitions in lifecycle alone).
-- **Why undesirable:** verbosity hides the interesting arms; adding a
-  tenth phase requires editing every match by hand (good totality, bad
-  ergonomics — the compiler *could* check a wildcard exhaustively).
-- **Desired capability:** an exhaustiveness-checked wildcard for finite
-  subjects (reject the wildcard only when it would hide a missing arm,
-  never silently).
-- **Priority:** P2. **Status:** worked-around.
+Resolved on Gen-10 `d3a650d`. The original profile 0.13 probe
+`match phase { READY => true, _ => false }` produced MNE138 and MNE140.
+Profile 0.19 accepts a final default when it covers remaining variants
+and the type has no literal underscore variant.
+
+Lifecycle transitions name every accepted phase. The default preserves
+the full input state and rejects the transition. Errors default to no retry
+or caller backoff. Observation defaults to degraded health and no traffic
+admission. The numeric health encoding stays exhaustive.
+
+The migration matched all 84 case outcomes across 52 scheduled reports
+against the explicit-arm sources at `0b79baf`. The nine-phase differential
+also checked all fourteen lifecycle decisions on five backends.
 
 ## SVC-P-008 — No virtual clock
 

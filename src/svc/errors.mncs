@@ -1,4 +1,4 @@
-mncs 0.13;
+mncs 0.19;
 
 // svc.errors — typed service errors. Errors never collapse into strings.
 //
@@ -62,13 +62,10 @@ fn with_attempt(e: Error) -> (result: Error) {
 fn retryable(e: Error) -> (result: bool) {
     return match e.class {
         TRANSIENT => true,
-        PERMANENT => false,
         TIMEOUT => true,
-        CANCELLED => false,
         DEPENDENCY => true,
-        PROTOCOL => false,
-        RESOURCE => false,
         OVERLOAD => true,
+        _ => false,
     };
 }
 
@@ -95,14 +92,8 @@ fn escalate(e: Error, max: u64) -> (result: Error) {
 // the backoff path even when the error is otherwise retryable.
 fn needs_caller_backoff(e: Error) -> (result: bool) {
     return match e.class {
-        TRANSIENT => false,
-        PERMANENT => false,
-        TIMEOUT => false,
-        CANCELLED => false,
-        DEPENDENCY => false,
-        PROTOCOL => false,
-        RESOURCE => false,
         OVERLOAD => true,
+        _ => false,
     };
 }
 

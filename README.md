@@ -3,7 +3,7 @@
 <!-- MNCS:generated:begin -->
 ## Project entry
 
-Machine-native application-service infrastructure for MNCS: small composable primitives for building long-running, concurrent, networked services — lifecycle, bounded queues, worker pools, retries, framing, configuration, contracts, observability, and graceful shutdown — written in MNCS language (profile 0.13) as total bounded functions, plus a host-side driver for what the language cannot yet express.
+Machine-native application-service infrastructure for MNCS: small composable primitives for building long-running, concurrent, networked services — lifecycle, bounded queues, worker pools, retries, framing, configuration, contracts, observability, and graceful shutdown — written in MNCS language (profiles 0.13 and 0.19) as total bounded functions, plus a host-side driver for what the language cannot yet express.
 
 ```bash
 python3 -m pytest tests/test_resident_service.py -q
@@ -20,7 +20,7 @@ Machine-native application-service infrastructure for MNCS: small
 composable primitives for building long-running, concurrent,
 networked services — lifecycle, bounded queues, worker pools,
 retries, framing, configuration, contracts, observability, and
-graceful shutdown — written in MNCS language (profile 0.13) as total
+graceful shutdown — written in MNCS language (profiles 0.13 and 0.19) as total
 bounded functions, plus a host-side driver for what the language
 cannot yet express.
 
@@ -60,13 +60,16 @@ ambient authority crosses it. See `docs/rfcs/0002-runtime-simulator.md`.
 
 ## Prerequisites
 
-- A built `mncs-language` binary (read-only use; this repo never
-  builds or modifies it). All suites use a profile 0.19
-  `run-app` compiler and the sibling `mncs-stdlib/library`. Default lookup:
-  `../mncs-language/target/debug/mncs`.
-- Python 3.8+ (stdlib only) for the harness.
-- `MNCS_LIBRARY_PATH` is set by the harness automatically
-  (`src/` + the language `library/`).
+- Gen-10 with finite match defaults. The [Service workflow](.github/workflows/gen10.yml)
+  builds compiler `d3a650d` over Language `f06513c` and pins Stdlib `6006ca2`.
+  A profile 0.19 compiler predating this change rejects the default arms.
+- Place `mncs-stdlib` beside this checkout. The harness sets the experiment
+  library path to Service sources plus the selected library.
+- Python 3.8+ (standard library only for the harness).
+
+Compiler lookup uses `--mncs-bin`, then `MNCS_BIN`, then an executable
+`target/mncs-gen10-d3a650d`, then `mncs-gen10` on PATH and finally the
+historical sibling debug binary. The harness never builds a compiler.
 
 ## Build / run / test
 
@@ -74,8 +77,12 @@ ambient authority crosses it. See `docs/rfcs/0002-runtime-simulator.md`.
 # everything (static + unit on both backends + integration)
 python3 tools/svc_test.py
 
+# Set MNCS_BIN to the same compiler for direct commands.
+# Example with a project-local build
+export MNCS_BIN="$PWD/target/mncs-gen10-d3a650d"
+
 # Native static checks from the repository root
-../mncs-language/target/release/mncs run-app applications/inventory.json \
+"$MNCS_BIN" run-app applications/inventory.json \
   --grant-structured records --grant-fs library=src/svc \
   --grant-fs examples=examples --grant-fs probes=tests/probes \
   --grant-fs corpora=tests/corpora --step-budget 120000000
@@ -86,20 +93,20 @@ python3 tools/svc_test.py --suite unit --backend research
 python3 tools/svc_test.py --suite integration
 
 # explicit binary / library locations
-python3 tools/svc_test.py --mncs-bin /path/to/mncs --lang-lib /path/to/mncs-language/library
+python3 tools/svc_test.py --mncs-bin /path/to/mncs --lang-lib /path/to/mncs-stdlib/library
 
 # run against a private compiler copy for a stable differential run (the
 # suite logs path/sha256/mtime on every invocation)
-cp ../mncs-language/target/debug/mncs target/mncs-pin-local
+cp "$MNCS_BIN" target/mncs-pin-local
 MNCS_BIN=$PWD/target/mncs-pin-local python3 tools/svc_test.py
 
 # inspect one module directly
-MNCS_LIBRARY_PATH=src:../mncs-language/library \
-  ../mncs-language/target/debug/mncs source-study src/svc/queue.mncs --node-id local
+MNCS_LIBRARY_PATH=src:../mncs-stdlib/library \
+  "$MNCS_BIN" source-study src/svc/queue.mncs --node-id local
 
 # machine-readable contract of a module
-MNCS_LIBRARY_PATH=src:../mncs-language/library \
-  ../mncs-language/target/debug/mncs abi src/svc/contract.mncs
+MNCS_LIBRARY_PATH=src:../mncs-stdlib/library \
+  "$MNCS_BIN" abi src/svc/contract.mncs
 ```
 
 The inventory application checks module names, local imports, reserved
@@ -116,7 +123,7 @@ The planner rejects duplicate corpus entries and unpaired ledger reads.
 To inspect the complete schedule, run this from the repository root.
 
 ```bash
-../mncs-language/target/release/mncs run-app applications/plan.json \
+"$MNCS_BIN" run-app applications/plan.json \
   --grant-structured records --step-budget 60000000 -- all both plan.json
 ```
 
@@ -138,7 +145,7 @@ check schedule coverage, supply the same suite and backend selections.
 Omitting both selectors checks only the reports present in the batch.
 
 ```bash
-../mncs-language/target/release/mncs run-app applications/results.json \
+"$MNCS_BIN" run-app applications/results.json \
   --grant-structured records --step-budget 60000000 -- target/svc-test/results.json all both
 ```
 
@@ -157,7 +164,7 @@ let s0: svc.service.Service = svc.service.assemble(cfg, c);
 
 ## How lifecycle / concurrency / failure / shutdown work
 
-- **Lifecycle:** 8 phases, explicit `Transition{state, accepted}`
+- **Lifecycle:** 9 phases, explicit `Transition{state, accepted}`
   edges; invalid edges reject. `admits` gates work, `is_ready`
   gates traffic, `restart` opens a new epoch.
 - **Concurrency:** fixed worker pool (bounded by construction);
@@ -188,5 +195,4 @@ roadmap and `docs/LANGUAGE_PRESSURES.md` for what the language must
 improve.
 
 The suite logs the exact compiler binary (path, sha256, mtime) on every
-run: the binary belongs to `mncs-language`, and backend agreement is checked
-against that exact build.
+run. Backend agreement is checked against that exact build.
