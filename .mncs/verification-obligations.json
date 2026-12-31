@@ -1,7 +1,7 @@
 {
   "schema_version": "mncs-family.verification-obligation-inventory/v1",
   "repository": "mncs-service",
-  "revision": 2,
+  "revision": 3,
   "obligations": [
     {
       "identity": "mncs-service.store-index.admission",
@@ -35,7 +35,7 @@
       "lifecycle": "permanent",
       "scope": "family",
       "subjects": ["mncs.ingest.typed-handoff/1", "mncs.store.persistent-state/1", "mncs.index.derived-index/1", "mncs.service.resident-query/1"],
-      "invalidation_dependencies": ["tools/vertical_path.py", "../mncs-ingest/language/mncs/ingest/handoff.mncs", "../mncs-store/src/store/relationship.mncs", "../mncs-index/runner/mncs_index/store_feed.py"],
+      "invalidation_dependencies": ["tools/vertical_path.py", "src/svc/pressure_codes.mncs", "../mncs-ingest/language/mncs/ingest/handoff.mncs", "../mncs-store/src/store/relationship.mncs", "../mncs-index/runner/mncs_index/store_feed.py"],
       "executor": {"provider": "mncs-service", "kind": "external_integration", "entrypoint": "tools/vertical_path.py"},
       "evidence_identity": {"subject_fields": ["source_identity", "result_identity"], "definition_fields": ["source_authority"], "execution_fields": ["store_generation", "index_through_generation", "complete"]}
     }

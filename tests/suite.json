@@ -3,6 +3,15 @@
   "tasks": [
     {
       "group": "unit",
+      "source": "src/svc/pressure_codes.mncs",
+      "corpus": "tests/corpora/pressure_codes.json",
+      "tag": "unit-pressure_codes",
+      "mode": "pure",
+      "channel": "",
+      "input_hex": ""
+    },
+    {
+      "group": "unit",
       "source": "src/svc/lifecycle.mncs",
       "corpus": "tests/corpora/lifecycle.json",
       "tag": "unit-lifecycle",

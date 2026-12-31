@@ -190,6 +190,28 @@ def _legacy_scan() -> dict:
     }
 
 
+def _pressure_codes(status, severity, classification) -> dict[str, int]:
+    """Batch the three labels through a separate session to isolate Store metrics."""
+    def label(value):
+        if not isinstance(value, str) or not value.isascii() or len(value) > 32:
+            return BYTES(b"")
+        return BYTES(value.encode("ascii"))
+
+    calls = [
+        ("lifecycle_code", "lifecycle_code", [label(status)]),
+        ("severity_code", "severity_code", [label(severity)]),
+        ("completeness_code", "completeness_code",
+         [{"boolean": {"value": classification is not None}}, label(classification)]),
+    ]
+    engine = RetainedEngine(application_source=None)
+    try:
+        results = engine.run(str(SERVICE_ROOT / "src/svc/pressure_codes.mncs"),
+                             "svc.pressure_codes", calls)
+        return {name: as_int(require_returned(results[name], name)) for name, _, _ in calls}
+    finally:
+        engine.close()
+
+
 def _pressure_history(record: dict) -> dict:
     """Read the bounded Commons history needed for the typed state handoff.
 
@@ -234,43 +256,13 @@ def _pressure_history(record: dict) -> dict:
         default={},
     )
     classification = latest_observation.get("metadata", {}).get("classification")
-    lifecycle_codes = {
-        "discovered": 0,
-        "confirmed": 1,
-        "accepted": 2,
-        "implementing": 3,
-        "available": 4,
-        "verifying": 5,
-        "resolved": 6,
-        "deferred": 7,
-        "rejected": 8,
-        "duplicate": 9,
-        "superseded": 10,
-        "obsolete": 11,
-    }
-    severity_codes = {
-        "blocker": 0,
-        "critical": 1,
-        "major": 2,
-        "minor": 3,
-        "informational": 4,
-    }
-    completeness_codes = {
-        None: 0,
-        "resolved": 0,
-        "partially_resolved": 1,
-        "partial": 1,
-        "still_real": 2,
-        "reframed": 3,
-    }
+    codes = _pressure_codes(record.get("initialStatus"), record.get("severity"), classification)
     return {
         "observation_paths": observation_paths,
         "event_paths": event_paths,
         "evidence_identity": evidence_identity,
         "supersession_identity": supersession_identity,
-        "lifecycle_code": lifecycle_codes.get(record.get("initialStatus"), 255),
-        "severity_code": severity_codes.get(record.get("severity"), 255),
-        "completeness_code": completeness_codes.get(classification, 255),
+        **codes,
         "classification": classification,
         "evidence_count": len(evidence),
         "supersession_count": len(supersession["record"]) + len(supersession["events"]),
