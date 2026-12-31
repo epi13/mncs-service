@@ -47,3 +47,9 @@ fn completeness_code(present: bool, label: [byte; up_to 32]) -> (result: u64) {
     if equal(label, [114, 101, 102, 114, 97, 109, 101, 100]) { return 3; } // reframed
     return 255;
 }
+
+// Membership in the supersession identity is shared by record edges and events.
+fn supersession_member(label: [byte; up_to 32]) -> (result: bool) {
+    return equal(label, [115, 117, 112, 101, 114, 115, 101, 100, 101, 115]) // supersedes
+        || equal(label, [100, 117, 112, 108, 105, 99, 97, 116, 101, 95, 111, 102]); // duplicate_of
+}

@@ -190,8 +190,8 @@ def _legacy_scan() -> dict:
     }
 
 
-def _pressure_codes(status, severity, classification) -> dict[str, int]:
-    """Batch the three labels through a separate session to isolate Store metrics."""
+def _pressure_projection(status, severity, classification, relationships, events):
+    """Resolve labels and history membership without affecting Store metrics."""
     def label(value):
         if not isinstance(value, str) or not value.isascii() or len(value) > 32:
             return BYTES(b"")
@@ -203,11 +203,25 @@ def _pressure_codes(status, severity, classification) -> dict[str, int]:
         ("completeness_code", "completeness_code",
          [{"boolean": {"value": classification is not None}}, label(classification)]),
     ]
+    groups = {"record": (relationships, "type"), "events": (events, "relation")}
     engine = RetainedEngine(application_source=None)
     try:
-        results = engine.run(str(SERVICE_ROOT / "src/svc/pressure_codes.mncs"),
-                             "svc.pressure_codes", calls)
-        return {name: as_int(require_returned(results[name], name)) for name, _, _ in calls}
+        source = str(SERVICE_ROOT / "src/svc/pressure_codes.mncs")
+        results = engine.run(source, "svc.pressure_codes", calls)
+        codes = {name: as_int(require_returned(results[name], name)) for name, _, _ in calls}
+        members = {}
+        for group, (rows, field) in groups.items():
+            members[group] = []
+            for start in range(0, len(rows), 256):
+                batch = rows[start:start + 256]
+                if any(isinstance(row.get(field), (dict, list)) for row in batch):
+                    raise TypeError("relationship label must be a scalar")
+                checks = [(str(i), "supersession_member", [label(row.get(field))])
+                          for i, row in enumerate(batch)]
+                decisions = engine.run(source, "svc.pressure_codes", checks)
+                members[group].extend(row for i, row in enumerate(batch)
+                                      if as_bool(require_returned(decisions[str(i)], str(i))))
+        return codes, members
     finally:
         engine.close()
 
@@ -232,23 +246,8 @@ def _pressure_history(record: dict) -> dict:
     for observation in observations:
         evidence.extend(observation.get("evidence", []))
     evidence = sorted(evidence, key=lambda value: _canonical_json(value))
-    supersession = {
-        "record": [
-            relation
-            for relation in record.get("relationships", [])
-            if relation.get("type") in {"supersedes", "duplicate_of"}
-        ],
-        "events": [
-            event
-            for event in events
-            if event.get("relation") in {"supersedes", "duplicate_of"}
-        ],
-    }
     evidence_identity = _digest(
         b"commons.pressure.evidence-set/v1\0" + _canonical_json(evidence)
-    )
-    supersession_identity = _digest(
-        b"commons.pressure.supersession-set/v1\0" + _canonical_json(supersession)
     )
     latest_observation = max(
         observations,
@@ -256,7 +255,13 @@ def _pressure_history(record: dict) -> dict:
         default={},
     )
     classification = latest_observation.get("metadata", {}).get("classification")
-    codes = _pressure_codes(record.get("initialStatus"), record.get("severity"), classification)
+    codes, supersession = _pressure_projection(
+        record.get("initialStatus"), record.get("severity"), classification,
+        record.get("relationships", []), events,
+    )
+    supersession_identity = _digest(
+        b"commons.pressure.supersession-set/v1\0" + _canonical_json(supersession)
+    )
     return {
         "observation_paths": observation_paths,
         "event_paths": event_paths,
