@@ -47,3 +47,10 @@ fn shutdown_decision(admitted: u64, stopping: bool, stopped: bool) -> (result: u
 fn may_start(constructed: bool, stopped: bool, admitted: u64) -> (result: bool) {
     return (constructed || stopped) && admitted == 0;
 }
+
+// Omission selects the resident query default. An explicit zero remains
+// invalid so admission can apply its usual readiness and error precedence.
+fn relation_limit(supplied: bool, value: u64) -> (result: u64) {
+    if supplied { return value; }
+    return 32;
+}

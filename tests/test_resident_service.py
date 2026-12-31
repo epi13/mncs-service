@@ -126,3 +126,21 @@ def test_default_protocol_releases_errors_and_refuses_work_during_drain():
     service.close()
     with pytest.raises(RuntimeError, match="closed"):
         service.start()
+
+
+def test_relation_limit_distinguishes_omission_from_zero():
+    from unittest.mock import Mock
+
+    index = Mock()
+    result = index.query_relations.return_value
+    result.index_through_generation = result.store_generation = 7
+    result.as_projection.side_effect = lambda: {"relations": list(range(40))}
+    with ResidentQueryService(index, source_authority="Commons") as service:
+        service.start()
+        request = {"target_identity": "01" * 12}
+        with pytest.raises(ValueError, match="positive"):
+            service.query_relations({**request, "limit": 0})
+        index.query_relations.assert_not_called()
+        assert service.query_relations(request)["relations"] == list(range(32))
+        assert service.query_relations({**request, "limit": 39})["relations"] == list(range(39))
+        assert service.state.in_flight == 0
