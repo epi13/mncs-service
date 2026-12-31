@@ -54,3 +54,16 @@ fn relation_limit(supplied: bool, value: u64) -> (result: u64) {
     if supplied { return value; }
     return 32;
 }
+
+record RelationAdmission { decision: u64, limit: u64, in_flight: u64 }
+
+// Resolve the limit and reserve exactly one slot in a single transition.
+// Rejection preserves the prior count, including at maximum capacity.
+fn reserve_relation(ready: bool, in_flight: u64, max_in_flight: u64, supplied: bool, value: u64) -> (result: RelationAdmission) {
+    let limit: u64 = relation_limit(supplied, value);
+    let decision: u64 = admit(ready, in_flight, max_in_flight, limit);
+    if decision != 0 {
+        return RelationAdmission { decision: decision, limit: limit, in_flight: in_flight };
+    }
+    return RelationAdmission { decision: 0, limit: limit, in_flight: in_flight +% 1 };
+}

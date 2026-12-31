@@ -83,13 +83,12 @@ class ResidentQueryService:
         if self._closed:
             raise RuntimeError("service is closed")
         # The wire contract uses zero as the invalid-limit sentinel.
-        limit = self.protocol.call("relation_limit", [
-            _flag(limit is not None), _u64(0 if limit is None else max(0, limit)),
-        ])
-        decision = self.protocol.call("admit", [
+        reservation = self.protocol.call("reserve_relation", [
             _flag(self.state.phase == "ready"), _u64(self.state.in_flight),
-            _u64(self.state.max_in_flight), _u64(limit),
+            _u64(self.state.max_in_flight), _flag(limit is not None),
+            _u64(0 if limit is None else max(0, limit)),
         ])
+        decision = reservation["decision"]
         if decision == 1:
             raise RuntimeError("service is not ready")
         if decision == 2:
@@ -98,8 +97,8 @@ class ResidentQueryService:
             raise ValueError("limit must be positive")
         if decision != 0:
             raise RuntimeError("invalid native admission decision")
-        self.state.in_flight += 1
-        return limit
+        self.state.in_flight = reservation["in_flight"]
+        return reservation["limit"]
 
     def query_relations(self, request: dict) -> dict:
         """Serve one bounded typed relation query as an external projection."""

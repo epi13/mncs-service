@@ -85,7 +85,7 @@ class NativeProtocol:
             raise RuntimeError(f"Service protocol session open failed: {detail}")
         self.closed = False
 
-    def call(self, function: str, arguments: list[dict]) -> int | bool:
+    def call(self, function: str, arguments: list[dict]) -> int | bool | dict[str, int]:
         if self.closed:
             raise RuntimeError("native Service protocol is closed")
         response = self._library.mncs_session_call(
@@ -107,6 +107,13 @@ class NativeProtocol:
         if value.get("status") != "returned" or len(value.get("returned", [])) != 1:
             raise RuntimeError(value.get("failure_reason", "native protocol call failed"))
         returned = value["returned"][0]
+        if function == "reserve_relation":
+            try:
+                fields = dict(returned["record"]["fields"])
+                return {name: int(fields[name]["integer"]["value"])
+                        for name in ("decision", "limit", "in_flight")}
+            except (KeyError, TypeError, ValueError) as error:
+                raise RuntimeError("invalid native relation admission") from error
         if "boolean" in returned:
             return bool(returned["boolean"]["value"])
         return int(returned["integer"]["value"])

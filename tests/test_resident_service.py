@@ -144,3 +144,25 @@ def test_relation_limit_distinguishes_omission_from_zero():
         assert service.query_relations(request)["relations"] == list(range(32))
         assert service.query_relations({**request, "limit": 39})["relations"] == list(range(39))
         assert service.state.in_flight == 0
+
+
+def test_relation_reservation_preserves_error_precedence_and_slot_count():
+    from resident_service import _flag, _u64
+
+    protocol = NativeProtocol()
+    try:
+        maximum = 2**64 - 1
+        for ready, used, capacity, supplied, value, decision, after in [
+            (False, 1, 1, True, 0, 1, 1),
+            (True, 1, 1, True, 0, 3, 1),
+            (True, maximum, maximum, False, 0, 2, maximum),
+            (True, maximum - 1, maximum, True, 4, 0, maximum),
+            (True, 0, 1, False, 0, 0, 1),
+        ]:
+            result = protocol.call("reserve_relation", [
+                _flag(ready), _u64(used), _u64(capacity), _flag(supplied), _u64(value),
+            ])
+            assert result == {"decision": decision, "limit": value if supplied else 32,
+                              "in_flight": after}
+    finally:
+        protocol.close()
